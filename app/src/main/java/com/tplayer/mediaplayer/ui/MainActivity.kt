@@ -419,22 +419,28 @@ class MainActivity : AppCompatActivity() {
                     if (reset && query.isNotBlank()) delay(250)
                     com.tplayer.mediaplayer.playback.PlaybackWorkGate.awaitPlaybackStart()
                     // Local history cannot be blocked by an unavailable network-secret key.
-                    val history = MediaDatabase.get(this@MainActivity).raw().history().filter { it.uri.startsWith("content:") || it.uri.startsWith("file:") }
+                    val history = localHistory().filter { it.uri.startsWith("content:") || it.uri.startsWith("file:") }
                     val page = MediaCatalog(this@MainActivity).page(video, display, current, query, settings.hidden, history, offset)
                     offset = page.nextOffset; loaded.addAll(page.entries.map { it.item(display) })
                     adapter.submit(loaded.toList()); updateSelection(); more.isEnabled = page.hasMore
-                    status.text = if (loaded.isEmpty()) "No matching accessible ${if (video) "video" else "audio"} media. Try Refresh, adjust filters or choose a folder in Files."
+                    status.text = if (loaded.isEmpty()) "No matching accessible ${if (video) "video" else "audio"} media. Try Refresh, adjust filters or choose a folder in Files." + if (hasPartial && !hasFull) " Only selected videos are accessible." else ""
                         else "${loaded.size} of ${page.total} · ${display.sort.label} ${if (display.descending) "↓" else "↑"}" +
                             (current?.let { "\n${it.displayPath}" } ?: "") + if (hasPartial && !hasFull) " · Selected videos only" else ""
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { status.text = "Library unavailable. Open a file or grant access again." }
+                catch (e: SecurityException) {
+                    android.util.Log.w("TNPlayerStorage", "Media permission unavailable", e)
+                    status.text = "Media access denied. Grant access in Android Settings, then Refresh."
+                } catch (e: Exception) {
+                    android.util.Log.w("TNPlayerStorage", "Media index query failed", e)
+                    status.text = "Android media index unavailable. Refresh or use Files → Choose folder."
+                }
             }
         }
         selectAllHandler = { launchUi {
             if (current == null && display.mode != MediaViewMode.FILES) { info("Select files", "Open a media folder or choose Files view first."); return@launchUi }
             val version = browser.selection.version; val snapshotQuery = query
             val picked = mutableListOf<LibraryItem>(); var next = 0
-            val history = MediaDatabase.get(this@MainActivity).raw().history()
+            val history = localHistory()
             do {
                 val page = MediaCatalog(this@MainActivity).page(video, display.copy(mode = MediaViewMode.FILES), current, snapshotQuery, settings.hidden, history, next)
                 picked += page.entries.filter { !it.directory }.map { it.item(display) }
@@ -446,6 +452,14 @@ class MainActivity : AppCompatActivity() {
         more.setOnClickListener { load(false) }
         searchHandler = { value -> browser.selection.clear(); updateSelection(); query = value; load(true) }
         load(true)
+    }
+    // History is optional metadata, not a prerequisite for discovering local media.
+    private suspend fun localHistory(): List<History> = try {
+        MediaDatabase.get(this).raw().history()
+    } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
+        android.util.Log.w("TNPlayerStorage", "History unavailable during storage discovery", e)
+        emptyList()
     }
     private fun selectTab(value: Int) {
         findViewById<BottomNavigationView>(navigationId).selectedItemId = value
@@ -467,7 +481,7 @@ class MainActivity : AppCompatActivity() {
         if (target == null) { status.text = "Choose a folder to browse files, including SD/USB storage exposed by Android."; return }
         job = launchUi {
             try {
-                val recent = MediaDatabase.get(this@MainActivity).raw().history().associateBy { it.uri }
+                val recent = localHistory().associateBy { it.uri }
                 val snapshot = withContext(Dispatchers.IO) {
                     val entries = target.listFiles().map { doc ->
                         ensureActive()
