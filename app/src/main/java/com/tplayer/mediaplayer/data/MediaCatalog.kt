@@ -134,7 +134,16 @@ class MediaCatalog(private val context: Context) {
         if (video) { projection += listOf("width", "height"); if (Build.VERSION.SDK_INT >= 30) projection += "capture_framerate" }
         else projection += "album_id"
         val recent = history.associateBy { it.uri }
-        checkNotNull(context.contentResolver.query(collection, projection.toTypedArray(), null, null, "_id DESC")) { "Android's media index is unavailable." }.use { c ->
+        // Some vendor MediaStore implementations reject optional metadata columns.
+        // Retry with essential columns rather than losing the entire library.
+        val cursor = try {
+            context.contentResolver.query(collection, projection.toTypedArray(), null, null, "_id DESC")
+        } catch (e: IllegalArgumentException) {
+            android.util.Log.w("TNPlayerStorage", "Optional media columns rejected; retrying", e)
+            val essential = projection.filterNot { it in setOf("capture_framerate", "width", "height", "album_id") }
+            context.contentResolver.query(collection, essential.toTypedArray(), null, null, "_id DESC")
+        }
+        checkNotNull(cursor) { "Android's media index is unavailable." }.use { c ->
             fun string(name: String) = c.getColumnIndex(name).takeIf { it >= 0 }?.let { if (c.isNull(it)) "" else c.getString(it) }.orEmpty()
             fun number(name: String) = c.getColumnIndex(name).takeIf { it >= 0 }?.let { if (c.isNull(it)) 0L else c.getLong(it) } ?: 0L
             while (c.moveToNext()) {
