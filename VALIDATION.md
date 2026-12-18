@@ -1,4 +1,10 @@
-# TN-Player — decoder source integration, final APK deferred
+# TN-Player validation record
+
+## 18 December 2026 — current release workflow
+
+The historical deferral is over. 1.1.0 CI run [50275898752](https://github.com/Tajoor621/TN-Player/actions/runs/50275898752) passed source compile, 96 JVM tests, Android API 28 device tests and APK assembly. API 34 validation was still running when this note was prepared. 1.2.0 adds device checks for direct controls and JVM EQ preset coverage. Current run results, not this document, authorize a verified debug APK. The optimized-release smoke runs independently with its own timeout. Physical Samsung-device and performance benchmarks remain unverified.
+
+## Historical source integration and validation
 
 ## Gesture controls workflow — 3 November 2026 (feature prompt 2/3)
 

@@ -1,4 +1,20 @@
-# TN-Player 1.0.0 reliability revision
+# TN-Player changelog
+
+## 1.2.0 — 18 December 2026 (source)
+
+- Accessible full playback dock and unified in-player settings.
+- Persistent sequential/repeat/shuffle modes, queue append and management.
+- Fine-grained speed and pitch control, device EQ presets, manual volume.
+- Instant control taps, configured seek interval and subtitle cue swipe.
+- Complementary audio/video scan and short-lived folder page cache.
+- Verified debug GitHub prereleases and Pages delivery, separate optimized-release smoke.
+- Added playback dock and EQ regression tests. CI determines publication; no physical-device or universal format claim.
+
+## 1.1.0 — 18 December 2026
+
+- Combined local audio/video permissions and catalog, authorized folders, sequential queues, skipping unreadable files, file navigation and verified publication workflow.
+
+## 1.0.0 reliability revisions
 
 ## 5 November 2026 — project site and repository presentation
 

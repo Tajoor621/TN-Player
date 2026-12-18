@@ -17,6 +17,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlayerControlsDeviceTest {
+    @Test fun directDockControlsReactToPlaybackAndSeek() {
+        val settings = Settings(DevicePlayback.context)
+        val previous = settings.backupValues()
+        settings.seekMs = 5000; settings.gestures = true; settings.queueOrder = 0
+        val scenario = DevicePlayback.launch(DevicePlayback.fixture("video-fixture.mp4"), "video/mp4")
+        val controller = DevicePlayback.controller()
+        try {
+            DevicePlayback.await("Video did not start") { DevicePlayback.main { controller.isPlaying && controller.isCurrentMediaItemSeekable } }
+            DevicePlayback.main { controller.pause(); controller.seekTo(20000) }
+            DevicePlayback.await("Fixture was not seekable") { DevicePlayback.main { controller.currentPosition in 19500..20500 } }
+            scenario.onActivity { activity ->
+                DevicePlayback.descendants(activity.findViewById(android.R.id.content)).filterIsInstance<PlayerView>().single().showController()
+                val root = activity.findViewById<View>(android.R.id.content)
+                assertEquals("+5s", root.findViewWithTag<TextView>("seek-forward").text.toString())
+                assertEquals(View.VISIBLE, root.findViewWithTag<View>("playback-settings").visibility)
+                assertTrue(root.findViewWithTag<View>("seek-forward").performClick())
+            }
+            DevicePlayback.await("Quick seek did not use selected interval") { DevicePlayback.main { controller.currentPosition in 24500..25500 } }
+            scenario.onActivity { activity -> activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("play-toggle").performClick() }
+            DevicePlayback.await("Dock did not resume") { DevicePlayback.main { controller.isPlaying } }
+            scenario.onActivity { activity -> activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("mute-toggle").performClick() }
+            DevicePlayback.await("Dock mute did not reach session") { DevicePlayback.main { controller.volume == 0f } }
+            scenario.onActivity { activity -> activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("mute-toggle").performClick() }
+            DevicePlayback.await("Dock unmute did not restore volume") { DevicePlayback.main { controller.volume > 0f } }
+        } finally {
+            scenario.close(); DevicePlayback.stop(controller); settings.restoreValues(previous)
+        }
+    }
+
     @Test fun optionalStatusDisplaysRemainingTimeAndDoubleTapCanPause() {
         val settings = Settings(DevicePlayback.context)
         val original = listOf(settings.showPlayerClock, settings.showPlayerBattery, settings.showRemainingTime, settings.doubleTapPlayPause, settings.gestures)

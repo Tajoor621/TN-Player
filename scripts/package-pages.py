@@ -31,6 +31,11 @@ sources=root/'.native/dist/TN-Player-native-sources.tar.xz'
 if not sources.is_file():raise SystemExit('Corresponding native sources must accompany APK publication')
 shutil.copyfile(sources,out/'downloads'/sources.name)
 info=json.loads((out/'build-info.json').read_text())
+signing=apk.parent/'apk-signing.txt'
+if signing.exists():
+    digest=re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)',signing.read_text())
+    if not digest:raise SystemExit('Missing verified APK certificate digest')
+    info['apk_signer_sha256']=digest.group(1).lower()
 info.update(native_sources=sources.name,native_sources_sha256=hashlib.sha256(sources.read_bytes()).hexdigest(),native_sources_bytes=sources.stat().st_size)
 (out/'build-info.json').write_text(json.dumps(info,indent=2)+'\n')
 with (out/'downloads/SHA256SUMS.txt').open('a') as sums:sums.write(f"{info['native_sources_sha256']}  {sources.name}\n")

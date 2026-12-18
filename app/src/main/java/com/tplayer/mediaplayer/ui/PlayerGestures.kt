@@ -24,7 +24,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     private val locked: () -> Boolean, private val unlockView: () -> View?, private val unlock: () -> Unit,
     private val subtitleMode: () -> Boolean, private val captionMove: (Int) -> Unit, private val captionSize: (Int) -> Unit,
     private val captionPosition: () -> Int, private val captionTextSize: () -> Int,
-    private val persistCaptions: () -> Unit, private val flips: () -> Pair<Boolean, Boolean>) {
+    private val persistCaptions: () -> Unit, private val flips: () -> Pair<Boolean, Boolean>, private val captionJump: (Int) -> Unit = {}) {
     private val settings = Settings(activity)
     private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val accessibility = activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
@@ -38,6 +38,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     private var volume0 = 0; private var brightness0 = .5f; private var position0 = 0L; private var target = 0L; private var speed0 = 1f
     private var captionPosition0 = 8; private var captionSize0 = 100; private var action = GestureAction.NONE
     private var double = false; private var lastTapAt = -1L; private var lastTapX = 0f; private var lastTapY = 0f
+    private var fastControls = false; private var controlsWereVisible = false; private var captionDirection = 1
     private var multiAt = -1L; private var multiX = 0f; private var multiY = 0f
     private val hide = Runnable { overlay.visibility = View.GONE }
     private val single = Runnable { perform(settings.gestureAction(GestureSlot.SINGLE_TAP), 1) }
@@ -88,7 +89,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     }
     fun cancel() {
         handler.removeCallbacks(hold); handler.removeCallbacks(single); handler.removeCallbacks(hide)
-        restoreHeld(); captured = false; ignored = false; moved = false; lastTapAt = -1; multiAt = -1
+        restoreHeld(); captured = false; ignored = false; moved = false; lastTapAt = -1; multiAt = -1; fastControls = false
         root.parent?.requestDisallowInterceptTouchEvent(false); overlay.visibility = View.GONE
     }
     private fun touch(event: MotionEvent): Boolean {
@@ -100,10 +101,15 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
                 if (mode == "unlock") handler.postDelayed(hold, T.HOLD_MS)
                 return true
             }
-            if (!enabled() || accessibility.isTouchExplorationEnabled || !safe(event.x, event.y) || interactive(root, event.x, event.y)) return false
+            val secondTap = lastTapAt >= 0 && GesturePolicy.doubleTap(lastTapX, lastTapY, event.x, event.y, event.eventTime - lastTapAt, density, root.width)
+            // A fast first tap may reveal a control under the second finger. Route the same
+            // double-tap to the video instead of accidentally activating the new button.
+            if (!enabled() || accessibility.isTouchExplorationEnabled || !safe(event.x, event.y) ||
+                (!(secondTap && fastControls) && interactive(root, event.x, event.y))) return false
             captured = true; ignored = false; start(event.x, event.y); downAt = event.eventTime
-            double = lastTapAt >= 0 && GesturePolicy.doubleTap(lastTapX, lastTapY, event.x, event.y, event.eventTime - lastTapAt, density, root.width)
+            double = secondTap
             if (double) { handler.removeCallbacks(single); lastTapAt = -1 }
+            else fastControls = false
             handler.postDelayed(hold, T.HOLD_MS)
             root.parent?.requestDisallowInterceptTouchEvent(true)
             return true
@@ -117,7 +123,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
         if (!enabled() || accessibility.isTouchExplorationEnabled) { cancel(); return true }
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
-                handler.removeCallbacks(hold); handler.removeCallbacks(single); lastTapAt = -1; double = false; restoreHeld()
+                handler.removeCallbacks(hold); handler.removeCallbacks(single); lastTapAt = -1; double = false; fastControls = false; restoreHeld()
                 if (event.pointerCount == 2) {
                     start((event.getX(0) + event.getX(1)) / 2, (event.getY(0) + event.getY(1)) / 2)
                     span0 = hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0)).coerceAtLeast(T.MIN_SPAN_PX)
@@ -138,7 +144,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
                     moved = true; handler.removeCallbacks(hold); handler.removeCallbacks(single); lastTapAt = -1
                     if (mode == "" || mode == "two") {
                         mode = when {
-                            subtitleMode() && abs(dy) >= abs(dx) -> "caption-position"
+                            subtitleMode() -> if (abs(dy) >= abs(dx)) "caption-position" else "caption-seek"
                             zoom0 > T.PAN_ZOOM_THRESHOLD && !subtitleMode() -> "pan"
                             abs(dx) > abs(dy) -> "seek"
                             else -> "assigned"
@@ -156,6 +162,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
                         }; say("Zoom ${"%.1f".format(zoom)}×")
                     }
                     "caption-position" -> { captionMove((captionPosition0 - dy / root.height.coerceAtLeast(1) * T.SUBTITLE_MAX_POSITION).roundToInt().coerceIn(0, T.SUBTITLE_MAX_POSITION)); say("Subtitle position ${captionPosition()}%") }
+                    "caption-seek" -> { captionDirection = if (dx > 0) 1 else -1; say(if (captionDirection > 0) "Next caption · release" else "Previous caption · release", false) }
                     "caption-size" -> { captionSize((captionSize0 * ratio).roundToInt().coerceIn(T.SUBTITLE_MIN_SCALE, T.SUBTITLE_MAX_SCALE)); say("Subtitle size ${captionTextSize()}%") }
                     "seek" -> preview((dx / root.width.coerceAtLeast(1) * T.SEEK_SPAN_MS).toLong())
                     "assigned" -> when (action) {
@@ -178,8 +185,18 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
                 handler.removeCallbacks(hold)
                 if (held.active) { restoreHeld(); say("Speed restored") }
                 else if (!ignored && !moved && mode != "hold" && event.eventTime - downAt <= T.TAP_MAX_MS) {
-                    if (double) perform(settings.gestureAction(if (event.x < root.width / 2) GestureSlot.DOUBLE_LEFT else GestureSlot.DOUBLE_RIGHT), if (event.x < root.width / 2) -1 else 1)
-                    else { lastTapAt = event.eventTime; lastTapX = event.x; lastTapY = event.y; handler.postDelayed(single, T.DOUBLE_TAP_MS) }
+                    if (double) {
+                        if (fastControls) { if (controlsWereVisible) view.showController() else view.hideController() }
+                        fastControls = false
+                        perform(settings.gestureAction(if (event.x < root.width / 2) GestureSlot.DOUBLE_LEFT else GestureSlot.DOUBLE_RIGHT), if (event.x < root.width / 2) -1 else 1)
+                    } else {
+                        lastTapAt = event.eventTime; lastTapX = event.x; lastTapY = event.y
+                        // Controls-only taps have immediate feedback. Other assigned actions
+                        // wait for double-tap disambiguation to avoid unintended playback changes.
+                        if (settings.gestureAction(GestureSlot.SINGLE_TAP) == GestureAction.CONTROLS) {
+                            controlsWereVisible = view.isControllerFullyVisible; fastControls = true; perform(GestureAction.CONTROLS, 1)
+                        } else handler.postDelayed(single, T.DOUBLE_TAP_MS)
+                    }
                 }
                 finishDrag(false); captured = false; ignored = false; root.parent?.requestDisallowInterceptTouchEvent(false)
             }
@@ -196,6 +213,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     private fun finishDrag(cancelled: Boolean) {
         if (cancelled) return
         if ((mode == "seek" || mode == "assigned" && action in setOf(GestureAction.SEEK, GestureAction.SEEK_BACK, GestureAction.SEEK_FORWARD)) && player()?.isCurrentMediaItemSeekable == true && moved) player()?.seekTo(target)
+        if (mode == "caption-seek" && moved) captionJump(captionDirection)
         if (mode in setOf("caption-position", "caption-size")) persistCaptions()
         handler.removeCallbacks(hide); handler.postDelayed(hide, T.OVERLAY_MS)
         mode = ""
@@ -222,7 +240,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
             GestureAction.PLAY_PAUSE -> { if (p.playWhenReady) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }; say(if (p.playWhenReady) "Play" else "Pause") }
             GestureAction.SEEK, GestureAction.SEEK_BACK, GestureAction.SEEK_FORWARD -> if (p.isCurrentMediaItemSeekable) {
                 val sign = if (action == GestureAction.SEEK_BACK) -1 else if (action == GestureAction.SEEK_FORWARD) 1 else direction
-                p.seekTo(GesturePolicy.seek(p.currentPosition, sign * T.TAP_SEEK_MS, p.duration)); say(if (sign < 0) "−10 s" else "+10 s")
+                p.seekTo(GesturePolicy.seek(p.currentPosition, sign * settings.seekMs, p.duration)); say((if (sign < 0) "−" else "+") + "${settings.seekMs / 1000} s")
             } else say("This source cannot seek")
             GestureAction.VOLUME -> volume(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) + direction * T.LEVEL_TAP_STEP)
             GestureAction.BRIGHTNESS -> brightness((activity.window.attributes.screenBrightness.takeIf { it >= 0 } ?: brightness0) + direction * T.LEVEL_TAP_STEP)

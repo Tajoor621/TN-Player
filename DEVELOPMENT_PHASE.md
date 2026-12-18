@@ -1,4 +1,10 @@
-# TN-Player integration phase — updated 3 November 2026
+# TN-Player integration and release phase
+
+## Current phase — 18 December 2026
+
+The owner has explicitly authorized implementation, APK building and direct publication. Main pushes now build and validate the Android debug APK and publish it through GitHub Releases/Pages after required tests pass. Optimized-release codec smoke remains a separate check; no optimized unsigned APK is distributed. The earlier three-prompt deferral below is a historical record, not an active restriction.
+
+## Historical phase — 3 November 2026
 
 Owner instruction: integrate workflows and features in the repository now; defer the final APK build until the owner supplies three further feature prompts.
 

@@ -24,7 +24,7 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
     private val title = TextView(activity).apply { textSize = 15f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private val time = TextView(activity).apply { textSize = 12f; alpha = .75f }
     private val toggle = activity.button("Play") { player?.let { p ->
-        if (p.isPlaying) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
+        if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
     } }
     private val previous = activity.button("‹") { player?.let { if (it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() } }.apply {
         contentDescription = "Previous file"; minWidth = activity.dp(44); minimumWidth = activity.dp(44); setPadding(0, 0, 0, 0)
@@ -67,7 +67,7 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
         val p = player ?: return
         visibility = if (p.currentMediaItem != null) View.VISIBLE else View.GONE
         title.text = p.mediaMetadata.title?.toString() ?: "Now playing"
-        toggle.text = if (p.isPlaying) "Pause" else "Play"
+        toggle.text = if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) "Pause" else "Play"
         toggle.contentDescription = "${toggle.text} ${title.text}"
         previous.isEnabled = p.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && p.hasPreviousMediaItem()
         next.isEnabled = p.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && p.hasNextMediaItem()

@@ -6,7 +6,7 @@ Read first: FEATURE_STATUS.md, VALIDATION.md and AUDIT.md. Baseline `c39e9ff` us
 
 ## Delivery phase
 
-**Source integration only; final APK publication is deferred.** On 2 November the owner requested three additional feature prompts before the final APK build. See [DEVELOPMENT_PHASE.md](../DEVELOPMENT_PHASE.md). The public download remains the prior 18 October build and does not contain these decoder additions. Pre-deferral test builds and corresponding native sources are available in the [recorded CI artifacts](https://github.com/Tajoor621/TN-Player/actions/runs/41427521942). The later final publication workflow will place the source archive beside the new APK; it has not done so yet.
+The historical source-only deferral ended on 18 December 2026. Main pushes now run source checks, native builds, Android debug device tests and APK assembly. Debug publication includes matching native sources and checksums; a separate optimized-release codec smoke job remains visible. Check the current Actions run and public build-info for the installed build's revision. No universal decoder support is implied.
 
 ## Current decoding policy
 

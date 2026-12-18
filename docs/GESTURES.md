@@ -1,22 +1,19 @@
 # TN-Player gesture controls — source integration, 3 November 2026
 
-This is feature prompt **2 of 3**. Existing Views/Material/Media3 PlayerView are
-retained. No Compose, second player, dependency, native library or permission is
-added. Source compilation/JVM tests/lint are allowed; APK/device builds and actual
-screenshots/recordings remain deferred under the owner's three-prompt instruction.
+Current source (1.2.0) retains the single service-owned Media3 player and native Views. Control-only taps respond immediately, double-tap uses the selected 5/10/30-second interval, and subtitle mode supports horizontal adjacent cue seeking on timed external captions. Main pushes now run full Android debug checks; see current Actions evidence.
 
 ## Controls
 
 | Input | Fresh-install default | Customization / feedback |
 |---|---|---|
 | Single tap on video | Show/hide controls | Assign any fixed action below |
-| Double-tap left / right | −10 s / +10 s | Independent assignments; seek clamps to media duration |
+| Double-tap left / right | −10 s / +10 s (configurable) | Independent assignments; seek clamps to media duration |
 | Vertical swipe left / right | Window brightness / music volume | Independent assignments; live percentage overlay |
 | Horizontal swipe | Preview target time, seek on release | Source must be seekable; cancel does not seek |
 | Pinch | Zoom 1–3× | Drag while zoomed to pan; bounded to image |
 | Two-finger double-tap | Reset zoom/pan | Preserves mirror/vertical flip settings |
 | Long press while playing | 2× while held | Prior speed restored on up, cancel, second pointer, item change or Activity stop |
-| Subtitle mode: vertical swipe / pinch | Caption position / text size | Explicit mode prevents brightness/zoom conflicts; per-file state |
+| Subtitle mode: horizontal / vertical swipe / pinch | Adjacent timed cue / caption position / text size | Explicit mode prevents brightness/zoom conflicts; per-file state |
 | Subtitle timing: earlier / later | −0.1 s / +0.1 s per tap | Reset and exact-ms entry available; per-file delay saved locally |
 | Lock button | Block all in-player touch controls | Hold the visible Unlock target for 550 ms; a tap cannot unlock |
 | Sleep timer / A–B repeat | Existing service-owned tools | Tools → More; timer Off/15/30/60 min; B ≥ A+0.5 s on seekable media |
@@ -27,7 +24,7 @@ surface. Nonseekable/live media reports that seek is unavailable.
 
 Settings → Gesture controls and Player → More → More → Gesture controls share
 the same native panel. Each of five tap/vertical slots can be assigned: controls,
-play/pause, seek by direction, explicit seek back/forward 10 s, brightness, volume,
+play/pause, seek by direction, explicit seek back/forward by configured interval, brightness, volume,
 speed or none. Tap brightness/volume uses a 5% step; tap speed uses 0.25×; single
 tap direction is forward/up, double tap direction follows the half. Continuous
 swipes use drag distance. Controls/play-pause mapped to a swipe triggers once at

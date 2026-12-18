@@ -1,5 +1,23 @@
 # MX Player feature comparison — 17 October 2026
 
+## Current local playback comparison — 18 December 2026
+
+Reference: [public MX Player Android listing](https://play.google.com/store/apps/details?id=com.mxtech.videoplayer.ad). TN-Player independently implements comparable local playback functions, not proprietary code, UI, branding, online catalog or assets.
+
+| Capability | TN-Player 1.2.0 source |
+|---|---|
+| Local audio/video & files | Combined catalog, indexed folders, authorized Documents/SD/USB, open multiple media, known formats including unusual extensions |
+| Foreground/background queue | Previous/next, sequential default, repeat and shuffle, add/reorder/remove, system media session and PiP |
+| Screen tools | Rotation, fullscreen, lock, fit/fill/crop, mirror/flip, dimming, clock/battery/time, brightness/volume, zoom/pan |
+| Audio | Audio track selection, audio-only/background mode, system EQ bands and presets, bass/virtualizer where supported, mute/volume, speed/pitch |
+| Subtitles | Native embedded tracks, multiple supported external text formats, styling, timing and cue gestures; exact support in docs/GESTURES.md |
+| Decoding | MediaCodec hardware-first, pinned software fallback subset and diagnostics; see docs/FORMATS.md |
+| Not universal parity | Proprietary decoder/DRM, every codec, encrypted private vault, OTT services, full subtitle rendering parity and OEM-specific floating windows remain outside the validated claim |
+
+The published APK can lag source while validation runs. Check build-info and GitHub Actions; source changes are not proof of installable or physical-phone behavior.
+
+
+
 The requested package `com.mxtech.videoplayer` could not be retrieved. This comparison uses Amazon Mobile LLC's accessible Google Play listing for **com.mxtech.videoplayer.ad**, updated 25 September 2026:
 https://play.google.com/store/apps/details?id=com.mxtech.videoplayer.ad&hl=en_GB
 

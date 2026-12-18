@@ -167,7 +167,8 @@ class MediaCatalog(private val context: Context) {
                 android.util.Log.w("TNPlayerStorage", "Media query rejected; trying a compatible projection", e)
                 null
             }
-        suspend fun read(cursor: android.database.Cursor, fromFiles: Boolean): Int = cursor.use { c ->
+        val seen = mutableSetOf<Pair<String, Long>>()
+        suspend fun read(cursor: android.database.Cursor, fromFiles: Boolean, unclassifiedOnly: Boolean = false): Int = cursor.use { c ->
             var rows = 0
             val columns = c.columnNames.withIndex().associate { it.value to it.index }
             fun string(name: String) = (columns[name] ?: -1).takeIf { it >= 0 }?.let { if (c.isNull(it)) "" else c.getString(it) }.orEmpty()
@@ -178,6 +179,7 @@ class MediaCatalog(private val context: Context) {
                 val mime = string("mime_type")
                 if (fromFiles) {
                     val type = number("media_type")
+                    if (unclassifiedOnly && type != 0L) continue
                     val kind = com.tplayer.mediaplayer.playback.PlaybackPolicy.mediaKind(name, mime)
                     if (type != (if (video) 3L else 2L)) {
                         if (type != 0L || kind != (if (video) com.tplayer.mediaplayer.playback.PlaybackPolicy.MediaKind.VIDEO else com.tplayer.mediaplayer.playback.PlaybackPolicy.MediaKind.AUDIO)) continue
@@ -185,8 +187,9 @@ class MediaCatalog(private val context: Context) {
                 }
                 val id = number("_id")
                 if (id <= 0) continue
-                rows++
                 val volume = if (Build.VERSION.SDK_INT >= 29) string("volume_name").ifBlank { "external_primary" } else "external"
+                if (!seen.add(volume to id)) continue
+                rows++
                 val path = if (Build.VERSION.SDK_INT >= 29) string("relative_path") else string("_data").substringBeforeLast('/', "").trimStart('/')
                 val key = IndexedFolder(volume, path.trim('/').let { if (it.isEmpty()) "" else "$it/" })
                 val uri = ContentUris.withAppendedId(if (fromFiles) files else collection, id).toString()
@@ -210,7 +213,15 @@ class MediaCatalog(private val context: Context) {
         if (cursor == null) cursor = query(collection, common, null, null)
         val available = cursor != null
         val count = cursor?.let { read(it, false) } ?: 0
-        if (count > 0) return
+        if (count > 0) {
+            // A typed table may have hundreds of songs while also missing uncommon recordings.
+            // Supplement it with accessible, unclassified media rows without duplicates.
+            val extras = try {
+                query(files, basic + "media_type", "media_type = ?", arrayOf("0"))
+            } catch (_: SecurityException) { null }
+            if (extras != null) read(extras, true, unclassifiedOnly = true)
+            return
+        }
         // An empty scoped query may be a vendor path normalization issue.
         if (scoped && available) {
             val unscoped = query(collection, typed, null, null)

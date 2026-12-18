@@ -16,7 +16,7 @@ adb uninstall com.tplayer.mediaplayer.test || true
 adb uninstall com.tplayer.mediaplayer || true
 adb install -t app/build/outputs/apk/release/ci-codec-release.apk
 adb install -t app/build/outputs/apk/release/ci-codec-test.apk
-output=$(adb shell am instrument -w -r -e releaseCodec true -e class com.tplayer.mediaplayer.ReleaseCodecSmokeTest \
+output=$(timeout 240s adb shell am instrument -w -r -e releaseCodec true -e class com.tplayer.mediaplayer.ReleaseCodecSmokeTest \
   com.tplayer.mediaplayer.test/androidx.test.runner.AndroidJUnitRunner)
 printf '%s\n' "$output"
 [[ "$output" == *'OK ('* && "$output" != *'FAILURES!!!'* ]]

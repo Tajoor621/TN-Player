@@ -41,6 +41,7 @@ class PlayerUiState : ViewModel() {
     var subtitleGestures = false
     var subtitleExport: String? = null
     var pendingSubtitle: Uri? = null
+    var pendingQueue: List<Uri> = emptyList()
     var pendingSubtitleMediaId: String? = null
 }
 class PlayerActivity : AppCompatActivity() {
@@ -63,6 +64,12 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var previousFile: com.google.android.material.button.MaterialButton
     private lateinit var nextFile: com.google.android.material.button.MaterialButton
     private lateinit var queuePosition: TextView
+    private lateinit var playPause: com.google.android.material.button.MaterialButton
+    private lateinit var seekBack: com.google.android.material.button.MaterialButton
+    private lateinit var seekForward: com.google.android.material.button.MaterialButton
+    private lateinit var muteButton: com.google.android.material.button.MaterialButton
+    private lateinit var modeButton: com.google.android.material.button.MaterialButton
+    private var unmutedVolume = 1f
     private lateinit var unlock: android.view.View
     private var chromeVisibility = android.view.View.VISIBLE
     private var fullscreen = false
@@ -111,6 +118,40 @@ class PlayerActivity : AppCompatActivity() {
             if (ui.pendingSubtitleMediaId != null && ui.pendingSubtitleMediaId != item?.mediaId) { subtitleJob?.cancel(); ui.pendingSubtitle = null; ui.pendingSubtitleMediaId = null }
         }
     }
+    private val queuePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) { ui.pendingQueue = uris; appendPendingQueue() }
+    }
+    private var queueImportJob: Job? = null
+    private fun appendPendingQueue() {
+        val player = controller ?: return
+        val uris = ui.pendingQueue
+        if (uris.isEmpty() || queueImportJob?.isActive == true) return
+        queueImportJob = launchUi {
+            val entries = withContext(Dispatchers.IO) {
+                uris.distinct().take(1000).map { uri ->
+                    ensureActive()
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) {}
+                    Triple(uri, displayName(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
+                }
+            }
+            if (controller !== player) return@launchUi
+            ui.pendingQueue = emptyList()
+            val existing = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+            val used = existing.map { it.mediaId }.toMutableSet()
+            val items = entries.filter { used.add(it.first.toString()) }.mapNotNull { (uri, name, mime) -> makeItem(uri, name, mime) }
+            val room = (1000 - existing.size).coerceAtLeast(0)
+            val combined = existing + items.take(room)
+            val error = PlaybackPolicy.queueError(combined.map { it.mediaId }, combined.map { it.mediaMetadata.title?.toString()?.take(1024) ?: "Media" }, combined.map { it.mediaMetadata.extras?.getString("mime").orEmpty() })
+            if (items.isEmpty() || room == 0 || error != null) {
+                info("Add to queue", error ?: if (room == 0) "Queue is full." else "The selected files are already in the queue.")
+            } else {
+                player.addMediaItems(items.take(room))
+                if (existing.isEmpty()) { applyQueueOrder(player); player.prepare(); player.play() }
+                Toast.makeText(this@PlayerActivity, "Added ${minOf(room, items.size)} file(s) to the queue", Toast.LENGTH_SHORT).show()
+                updateQueueControls()
+            }
+        }
+    }
     private val subtitlePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
@@ -138,15 +179,17 @@ class PlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pendingIntent = if (savedInstanceState?.getBoolean("consumed") == true) null else intent
         locked = savedInstanceState?.getBoolean("locked") ?: false
-        fullscreen = savedInstanceState?.getBoolean("fullscreen") ?: false
+        fullscreen = savedInstanceState?.getBoolean("fullscreen") ?: settings.startFullscreen
         pinRequested = savedInstanceState?.getBoolean("pinRequested") ?: false
         applyOrientation()
         resumeRequested = savedInstanceState?.getBoolean("resumeRequested") ?: false
         val frame = PlayerGestureFrame(this)
         video = (layoutInflater.inflate(R.layout.player_surface, frame, false) as PlayerView).apply {
-            setShowSubtitleButton(true); setShowNextButton(true); setShowPreviousButton(true)
+            setShowSubtitleButton(false); setShowNextButton(false); setShowPreviousButton(false)
+            setShowFastForwardButton(false); setShowRewindButton(false)
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             controllerShowTimeoutMs = settings.controlTimeoutMs
+            setControllerAnimationEnabled(false)
             setBackgroundColor(android.graphics.Color.BLACK)
         }
         frame.addView(video, FrameLayout.LayoutParams(-1, -1))
@@ -172,7 +215,7 @@ class PlayerActivity : AppCompatActivity() {
             { settings.gestures && !inPip() }, { locked }, { if (::unlock.isInitialized) unlock else null }, { setLocked(false) },
             { ui.subtitleGestures }, { value -> updateSubtitleStyle(position = value) }, { value -> updateSubtitleStyle(scale = value, overrideFont = true) },
             { currentSubtitlePreferences().position }, { currentSubtitlePreferences().scale }, { persistSubtitlePreferences() },
-            { settings.mirror to settings.verticalFlip })
+            { settings.mirror to settings.verticalFlip }, { jumpCaption(it) })
         speedBadge = TextView(this).apply {
             tag = "playback-speed"; setTextColor(-1); setBackgroundColor(0xA0000000.toInt()); textSize = 14f
             setPadding(dp(8), dp(4), dp(8), dp(4)); text = "1×"
@@ -222,14 +265,15 @@ class PlayerActivity : AppCompatActivity() {
                 val player = connecting.get(); controller = player; video.player = player
                 player.addListener(listener); consumeIntent()
                 ui.pendingSubtitle?.let { attachSubtitle(it) }
+                appendPendingQueue()
                 title.text = player.mediaMetadata.title?.toString() ?: "TN-Player"; applyDisplay(); updateAwake(); updatePip()
-                restoreCaptions(player); updateChrome(); updateQueueControls()
+                restoreCaptions(player); video.showController(); updateChrome(); updateQueueControls()
             } catch (e: Exception) { info("Player unavailable", e.cause?.message ?: e.message ?: "Cannot connect to playback service.") }
         }, ContextCompat.getMainExecutor(this))
     }
     override fun onStop() {
         gestures.cancel(); persistSubtitlePreferences()
-        inputJob?.cancel(); subtitleJob?.cancel(); restoreCaptionJob?.cancel(); video.removeCallbacks(captionTicker)
+        inputJob?.cancel(); subtitleJob?.cancel(); restoreCaptionJob?.cancel(); queueImportJob?.cancel(); queueImportJob = null; video.removeCallbacks(captionTicker)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!settings.backgroundPlayback && !isChangingConfigurations && !inPip()) controller?.pause()
         video.player = null
@@ -336,7 +380,7 @@ class PlayerActivity : AppCompatActivity() {
             val sameItem = player.currentMediaItem?.mediaId == selected.mediaId
             val startPosition = if (sameItem && player.playbackState != Player.STATE_ENDED) player.currentPosition else C.TIME_UNSET
             resumeRequested = false
-            player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false
+            applyQueueOrder(player)
             player.setMediaItems(items, startIndex, startPosition); player.prepare(); player.play()
             return
         }
@@ -349,7 +393,7 @@ class PlayerActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) { try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { } }
                 makeItem(uri, withContext(Dispatchers.IO) { displayName(uri) }, source.type?.takeUnless { it.contains('*') })
             }
-            if (items.isNotEmpty()) { resumeRequested = false; player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false; player.setMediaItems(items); player.prepare(); player.play() }
+            if (items.isNotEmpty()) { resumeRequested = false; applyQueueOrder(player); player.setMediaItems(items); player.prepare(); player.play() }
             return
         }
         @Suppress("DEPRECATION")
@@ -362,9 +406,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         val item = makeItem(uri, source.getStringExtra("title") ?: withContext(Dispatchers.IO) { displayName(uri) }, source.getStringExtra("mime")?.ifBlank { source.type } ?: source.type) ?: return
         resumeRequested = false
-        if (source.getBooleanExtra("orderedPlayback", false)) { player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false }
+        if (source.getBooleanExtra("orderedPlayback", false)) { applyQueueOrder(player) }
         if (player.currentMediaItem?.mediaId == item.mediaId && player.mediaMetadata.extras?.getString("mime").orEmpty() == item.mediaMetadata.extras?.getString("mime").orEmpty()) { startPlayback(player); return }
-        player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false
+        applyQueueOrder(player)
         player.setMediaItem(item); player.prepare(); player.play()
     }
     private fun makeItem(uri: Uri, name: String, mime: String? = null): MediaItem? {
@@ -408,36 +452,55 @@ class PlayerActivity : AppCompatActivity() {
         top.addView(shortcuts); renderShortcuts()
         frame.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0xD9000000.toInt()) }
-        val transport = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
-        previousFile = chromeButton("Previous") { navigateFile(false) }.apply {
-            tag = "queue-prev"; contentDescription = "Previous file"; setIconResource(android.R.drawable.ic_media_previous)
-            iconTint = android.content.res.ColorStateList.valueOf(-1); iconSize = dp(19)
-        }
-        nextFile = chromeButton("Next") { navigateFile(true) }.apply {
-            tag = "queue-next"; contentDescription = "Next file"; setIconResource(android.R.drawable.ic_media_next)
-            iconTint = android.content.res.ColorStateList.valueOf(-1); iconSize = dp(19)
-        }
+        val queueRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
         queuePosition = TextView(this).apply {
-            tag = "queue-position"; text = "Connecting…"; gravity = Gravity.CENTER; textSize = 12f; setTextColor(-1)
+            tag = "queue-position"; text = "Connecting…"; gravity = Gravity.CENTER; textSize = 13f; setTextColor(0xffa6e4dd.toInt())
             isClickable = true; isFocusable = true; contentDescription = "Open playing queue"; setOnClickListener { queueMenu() }
         }
-        transport.addView(previousFile, LinearLayout.LayoutParams(dp(102), dp(48)))
-        transport.addView(queuePosition, LinearLayout.LayoutParams(0, dp(48), 1f))
-        transport.addView(nextFile, LinearLayout.LayoutParams(dp(88), dp(48)))
-        bottom.addView(transport, LinearLayout.LayoutParams(-1, dp(48)))
-        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        listOf<Pair<String, () -> Unit>>("Rotate" to { orientationMenu() }, "Lock" to { setLocked(true) }, "Mute" to { controller?.let { it.volume = if (it.volume > 0) 0f else 1f } }, "Full screen" to { toggleFullscreen() }).forEach { (label, action) ->
-            tools.addView(chromeButton(label, action).apply { layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f) })
+        modeButton = chromeButton("In order") { control(9) }.apply {
+            tag = "playback-order"; contentDescription = "Playback order"; textSize = 12f
         }
-        bottom.addView(tools, LinearLayout.LayoutParams(-1, dp(48)))
-        frame.addView(bottom, FrameLayout.LayoutParams(-1, dp(96), Gravity.BOTTOM))
+        queueRow.addView(queuePosition, LinearLayout.LayoutParams(0, dp(48), 1f))
+        queueRow.addView(modeButton, LinearLayout.LayoutParams(dp(116), dp(48)))
+        bottom.addView(queueRow)
+        val transport = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
+        fun transportButton(label: String, description: String, id: String, action: () -> Unit) =
+            chromeButton(label, action).apply { tag = id; contentDescription = description; textSize = 13f; maxLines = 1 }
+        previousFile = transportButton("Prev", "Previous file", "queue-prev") { navigateFile(false) }
+        seekBack = transportButton("−10s", "Seek backward", "seek-back") { seekRelative(false) }
+        playPause = transportButton("Play", "Play or pause", "play-toggle") {
+            controller?.let { if (it.playWhenReady && it.playbackState != Player.STATE_ENDED) it.pause() else startPlayback(it) }
+            video.showController()
+        }.apply {
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xff1d665f.toInt())
+            cornerRadius = dp(24)
+        }
+        seekForward = transportButton("+10s", "Seek forward", "seek-forward") { seekRelative(true) }
+        nextFile = transportButton("Next", "Next file", "queue-next") { navigateFile(true) }
+        listOf(previousFile, seekBack, playPause, seekForward, nextFile).forEach { control ->
+            transport.addView(control, LinearLayout.LayoutParams(0, dp(48), if (control === playPause) 1.3f else 1f))
+        }
+        bottom.addView(transport)
+        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        muteButton = chromeButton("Mute") { toggleMute() }.apply { tag = "mute-toggle" }
+        val toolsButtons = listOf(
+            chromeButton("Rotate") { orientationMenu() },
+            chromeButton("Lock") { setLocked(true) },
+            muteButton,
+            chromeButton("CC") { subtitleMenu() }.apply { contentDescription = "Subtitle controls"; tag = "subtitle-controls" },
+            chromeButton("Full screen") { toggleFullscreen() }.apply { tag = "fullscreen-toggle"; textSize = 11f },
+            chromeButton("Settings") { playbackSettingsMenu() }.apply { tag = "playback-settings"; contentDescription = "Playback settings" }
+        )
+        toolsButtons.forEach { tools.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f)) }
+        bottom.addView(tools)
+        frame.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         updateQueueControls()
         unlock = chromeButton("Hold Unlock") { Toast.makeText(this, "Hold Unlock to restore controls", Toast.LENGTH_SHORT).show() }.apply {
             visibility = View.GONE; contentDescription = "Hold to unlock player controls"; tag = "hold-unlock"
             setOnLongClickListener { setLocked(false); true }
         }
         frame.addView(unlock, FrameLayout.LayoutParams(dp(110), dp(56), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(32); marginEnd = dp(24) })
-        video.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(100))
+        video.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(148))
         applyDisplay()
     }
     private fun updateQueueControls() {
@@ -445,14 +508,50 @@ class PlayerActivity : AppCompatActivity() {
         val p = controller
         val count = p?.mediaItemCount ?: 0
         val position = if (count > 0) (p?.currentMediaItemIndex ?: 0) + 1 else 0
+        val canPlay = p != null && count > 0
         previousFile.isEnabled = p?.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) == true && p.hasPreviousMediaItem()
         nextFile.isEnabled = p?.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) == true && p.hasNextMediaItem()
+        playPause.isEnabled = canPlay
+        val active = p?.playWhenReady == true && p.playbackState != Player.STATE_ENDED
+        playPause.text = if (active) "Pause" else "Play"
+        playPause.contentDescription = if (active) "Pause playback" else "Play media"
+        seekBack.isEnabled = p?.isCurrentMediaItemSeekable == true
+        seekForward.isEnabled = seekBack.isEnabled
+        val seconds = settings.seekMs / 1000
+        seekBack.text = "−${seconds}s"; seekForward.text = "+${seconds}s"
+        seekBack.contentDescription = "Seek backward $seconds seconds"; seekForward.contentDescription = "Seek forward $seconds seconds"
+        muteButton.text = if (p?.volume == 0f) "Unmute" else "Mute"
+        muteButton.isEnabled = canPlay
+        modeButton.text = when {
+            p?.shuffleModeEnabled == true -> "Shuffle"
+            p?.repeatMode == Player.REPEAT_MODE_ONE -> "Repeat one"
+            p?.repeatMode == Player.REPEAT_MODE_ALL -> "Repeat all"
+            else -> "In order"
+        }
+        modeButton.isEnabled = canPlay
         queuePosition.text = when {
             p == null -> "Connecting…"
             count == 0 -> "No media queued"
             count == 1 -> "1 file · Queue"
             else -> "$position / $count · Queue"
         }
+    }
+    private fun seekRelative(forward: Boolean) {
+        val player = controller ?: return
+        if (player.isCurrentMediaItemSeekable) {
+            player.seekTo(GesturePolicy.seek(player.currentPosition, if (forward) settings.seekMs else -settings.seekMs, player.duration))
+            video.showController()
+        }
+    }
+    private fun toggleMute() {
+        val player = controller ?: return
+        if (player.volume > 0f) { unmutedVolume = player.volume; player.volume = 0f }
+        else player.volume = unmutedVolume.coerceIn(.01f, 1f)
+        updateQueueControls()
+    }
+    private fun applyQueueOrder(player: Player) {
+        player.repeatMode = when (settings.queueOrder) { 1 -> Player.REPEAT_MODE_ONE; 2 -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }
+        player.shuffleModeEnabled = settings.queueOrder == 3
     }
     private fun navigateFile(forward: Boolean) {
         val p = controller ?: return
@@ -518,9 +617,10 @@ class PlayerActivity : AppCompatActivity() {
             PlayerTool("Playing Queue", R.drawable.hub_playlist) { queueMenu() },
             PlayerTool("Aspect Ratio", R.drawable.player_aspect) { control(1) },
             PlayerTool("Display Settings", R.drawable.hub_settings) { displayMenu() },
+            PlayerTool("Playback Settings", R.drawable.hub_settings) { playbackSettingsMenu() },
             PlayerTool("Information", R.drawable.player_info) { currentInformation() },
             PlayerTool("Share", R.drawable.player_share) { shareCurrent() },
-            PlayerTool("Tutorial", R.drawable.hub_help) { info("Player guide", "Rotate chooses portrait, landscape or your device setting. Full screen hides system bars; swipe from an edge to reveal them. Lock blocks touch controls; hold the visible Unlock button to restore them. Swipe left/right to preview seeking, up/down on the left for brightness or right for volume. Double-tap either side to seek 10 seconds; hold the playing video for 2× speed. Pinch zooms, drag pans while zoomed; two-finger double-tap resets zoom. Subtitle tools add external caption timing, previous/next cue seeking and a separate subtitle gesture mode. Pin player in More offers Android screen pinning. Tools includes track selection, queue, per-file details and custom shortcuts. Resume and last-played history are saved locally.") },
+            PlayerTool("Tutorial", R.drawable.hub_help) { info("Player guide", "Rotate chooses portrait, landscape or your device setting. Full screen hides system bars; swipe from an edge to reveal them. Lock blocks touch controls; hold the visible Unlock button to restore them. Swipe left/right to preview seeking, up/down on the left for brightness or right for volume. Double-tap either side to seek by your selected interval; hold the playing video for 2× speed. Pinch zooms, drag pans while zoomed; two-finger double-tap resets zoom. Subtitle tools add external caption timing, previous/next cue seeking and a separate subtitle gesture mode. Pin player in More offers Android screen pinning. Tools includes track selection, queue, per-file details and custom shortcuts. Resume and last-played history are saved locally.") },
             PlayerTool("More", R.drawable.hub_settings) { advancedMenu() }
         ), settings.videoDisplay, settings.showPlayerShortcuts,
             { settings.videoDisplay = it; applyDisplay(); updatePip() }, { settings.showPlayerShortcuts = it; renderShortcuts() }, { customizeShortcuts() })
@@ -543,7 +643,7 @@ class PlayerActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle("Subtitle").setItems(options) { _, index -> when (index) {
             0 -> trackDialog(C.TRACK_TYPE_TEXT); 1 -> control(2); 2 -> control(14)
             3 -> subtitleTiming(); 4 -> jumpCaption(-1); 5 -> jumpCaption(1)
-            6 -> { gestures.cancel(); ui.subtitleGestures = !ui.subtitleGestures; updateSpeed(); info("Subtitle gestures", if (ui.subtitleGestures) "Swipe vertically to move subtitles; pinch to change text size. Subtitle timing offers ±0.1 s buttons, remembered for this file. Turn this mode off for video brightness/volume and zoom/pan. System edges remain reserved for Android." else "Video seek, brightness, volume, zoom and pan gestures restored.") }
+            6 -> { gestures.cancel(); ui.subtitleGestures = !ui.subtitleGestures; updateSpeed(); info("Subtitle gestures", if (ui.subtitleGestures) "Swipe horizontally to jump to previous/next timed captions, vertically to move subtitles, and pinch to change text size. Subtitle timing offers ±0.1 s buttons, remembered for this file. Turn this mode off for video brightness/volume and zoom/pan. System edges remain reserved for Android." else "Video seek, brightness, volume, zoom and pan gestures restored.") }
             7 -> removeExternalCaptions()
             9 -> {
                 val captions = ui.captions?.takeIf { it.mediaId == controller?.currentMediaItem?.mediaId }
@@ -617,8 +717,11 @@ class PlayerActivity : AppCompatActivity() {
     private fun queueMenu() {
         val player = controller ?: run { info("Playing Queue", "Connecting to the player. Try again in a moment."); return }
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-        if (items.isEmpty()) { info("Playing Queue", "No media is queued."); return }
-        if (items.size == 1) { info("Playing Queue", "Only one file is queued. Open a folder or select multiple files in your library to continue through a list."); return }
+        if (items.isEmpty()) {
+            MaterialAlertDialogBuilder(this).setTitle("Playing Queue").setMessage("No media is queued.")
+                .setPositiveButton("Add files") { _, _ -> queuePicker.launch(arrayOf("*/*")) }.setNegativeButton("Close", null).show()
+            return
+        }
         MaterialAlertDialogBuilder(this).setTitle("Playing Queue · ${items.size}")
             .setSingleChoiceItems(items.map { it.mediaMetadata.title?.toString() ?: "Media" }.toTypedArray(), player.currentMediaItemIndex) { dialog, index ->
                 if (index != player.currentMediaItemIndex) launchUi {
@@ -629,7 +732,31 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 dialog.dismiss()
-            }.setNegativeButton("Close", null).show()
+            }.setNeutralButton("Add files") { _, _ -> queuePicker.launch(arrayOf("*/*")) }
+            .setPositiveButton("Manage") { _, _ -> queueManagement() }.setNegativeButton("Close", null).show()
+    }
+    private fun queueManagement() {
+        val player = controller ?: return
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+        if (items.isEmpty()) return
+        MaterialAlertDialogBuilder(this).setTitle("Manage queue").setItems(items.map { it.mediaMetadata.title?.toString() ?: "Media" }.toTypedArray()) { _, index ->
+            val selected = items[index]
+            MaterialAlertDialogBuilder(this).setTitle(selected.mediaMetadata.title?.toString() ?: "Media")
+                .setItems(arrayOf("Play next", "Move to end", "Remove from queue")) manage@{ _, operation ->
+                    if (controller !== player || index >= player.mediaItemCount || player.getMediaItemAt(index).mediaId != selected.mediaId) {
+                        info("Queue changed", "Open the current queue and try again."); return@manage
+                    }
+                    when (operation) {
+                        0 -> if (index != player.currentMediaItemIndex) {
+                            val destination = (player.currentMediaItemIndex + if (index > player.currentMediaItemIndex) 1 else 0).coerceIn(0, player.mediaItemCount - 1)
+                            player.moveMediaItem(index, destination)
+                        }
+                        1 -> player.moveMediaItem(index, player.mediaItemCount - 1)
+                        2 -> player.removeMediaItem(index)
+                    }
+                    updateQueueControls()
+                }.setNegativeButton("Cancel", null).show()
+        }.setNegativeButton("Close", null).show()
     }
     private fun displayMenu() {
         MaterialAlertDialogBuilder(this).setTitle("Display Settings").setItems(arrayOf("Screen rotation", "Aspect ratio", "Night display", "Mirror mode", "Vertical flip", "Reset zoom", "Clock overlay", "Battery overlay", "Remaining time overlay", "Control visibility timeout", "Screen brightness", "Gesture controls", "Playback order", if (settings.skipUnreadable) "Skip unreadable local files: On" else "Skip unreadable local files: Off")) { _, index ->
@@ -642,6 +769,72 @@ class PlayerActivity : AppCompatActivity() {
             .setSingleChoiceItems(arrayOf("After 2 seconds", "After 4 seconds", "After 8 seconds", "Keep visible"), values.indexOf(settings.controlTimeoutMs)) { dialog, index ->
                 settings.controlTimeoutMs = values[index]; video.controllerShowTimeoutMs = values[index]; video.showController(); dialog.dismiss()
             }.setNegativeButton("Cancel", null).show()
+    }
+    private fun playbackSettingsMenu() {
+        val prefs = settings
+        val labels = arrayOf("Playback speed & pitch", "Playback order", "Audio effects / equalizer", "Audio track", "Subtitles", "Screen & gestures",
+            "Play in background", "Auto picture-in-picture", "Audio-only mode", "Start in full screen", "Seek interval", "Decoder preference", "Sleep timer",
+            "Customize shortcuts", "Volume")
+        val options = labels.clone()
+        fun flag(index: Int, active: Boolean) { options[index] = labels[index] + if (active) " · On" else " · Off" }
+        flag(6, prefs.backgroundPlayback); flag(7, prefs.autoPip); flag(8, !prefs.videoDisplay); flag(9, prefs.startFullscreen)
+        MaterialAlertDialogBuilder(this).setTitle("TN-Player · Playback settings").setItems(options) { _, index ->
+            when (index) {
+                0 -> controller?.let(::speedMenu)
+                1 -> control(9); 2 -> controller?.let(::audioEnhancements); 3 -> trackDialog(C.TRACK_TYPE_AUDIO)
+                4 -> subtitleMenu(); 5 -> displayMenu()
+                6 -> { prefs.backgroundPlayback = !prefs.backgroundPlayback; playbackSettingsMenu() }
+                7 -> { prefs.autoPip = !prefs.autoPip; updatePip(); playbackSettingsMenu() }
+                8 -> { prefs.videoDisplay = !prefs.videoDisplay; applyDisplay(); updatePip(); playbackSettingsMenu() }
+                9 -> { prefs.startFullscreen = !prefs.startFullscreen; playbackSettingsMenu() }
+                10 -> MaterialAlertDialogBuilder(this).setTitle("Seek interval").setSingleChoiceItems(arrayOf("5 seconds", "10 seconds", "30 seconds"),
+                    longArrayOf(5000, 10000, 30000).indexOf(settings.seekMs)) { dialog, choice ->
+                    settings.seekMs = longArrayOf(5000, 10000, 30000)[choice]; updateQueueControls(); dialog.dismiss()
+                }.setNegativeButton("Cancel", null).show()
+                11 -> decoderMenu(); 12 -> control(10); 13 -> customizeShortcuts(); 14 -> volumeMenu()
+            }
+        }.setNegativeButton("Done", null).show()
+    }
+    private fun volumeMenu() {
+        val player = controller ?: return
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16)) }
+        val label = TextView(this).apply { text = "Volume ${(player.volume * 100).toInt()}%" }
+        val bar = SeekBar(this).apply { max = 100; progress = (player.volume * 100).toInt(); contentDescription = "Player volume" }
+        layout.addView(label); layout.addView(bar)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                label.text = "Volume $progress%"
+                if (fromUser) { player.volume = progress / 100f; if (progress > 0) unmutedVolume = player.volume; updateQueueControls() }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar) {}
+        })
+        MaterialAlertDialogBuilder(this).setTitle("Player volume").setView(layout).setPositiveButton("Done", null).show()
+    }
+    private fun speedMenu(player: Player) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(12)) }
+        val label = TextView(this)
+        val slider = SeekBar(this).apply { max = 75; progress = ((player.playbackParameters.speed - .25f) * 20).toInt().coerceIn(0, 75); contentDescription = "Playback speed" }
+        val preserve = CheckBox(this).apply { text = "Preserve original pitch"; isChecked = player.playbackParameters.pitch == 1f }
+        fun apply() {
+            val speed = .25f + slider.progress / 20f
+            label.text = String.format(java.util.Locale.ROOT, "%.2f×", speed)
+            player.playbackParameters = PlaybackParameters(speed, if (preserve.isChecked) 1f else speed); updateSpeed()
+        }
+        label.text = String.format(java.util.Locale.ROOT, "%.2f×", player.playbackParameters.speed)
+        layout.addView(label); layout.addView(slider); layout.addView(preserve)
+        val presets = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        listOf(.5f, 1f, 1.5f, 2f).forEach { speed ->
+            presets.addView(button("${speed}×") { slider.progress = ((speed - .25f) * 20).toInt(); apply() }.apply { minWidth = 0; minimumWidth = 0; setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        layout.addView(presets)
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) { if (fromUser) apply() }
+            override fun onStartTrackingTouch(seekBar: SeekBar) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar) {}
+        })
+        preserve.setOnCheckedChangeListener { _, _ -> apply() }
+        MaterialAlertDialogBuilder(this).setTitle("Playback speed · 0.25×–4×").setView(layout).setPositiveButton("Done", null).show()
     }
     private fun brightnessMenu() {
         val current = window.attributes.screenBrightness
@@ -713,7 +906,7 @@ class PlayerActivity : AppCompatActivity() {
             PlayerShortcut.ROTATION -> orientationMenu()
             PlayerShortcut.SPEED -> control(0)
             PlayerShortcut.BACKGROUND -> { settings.backgroundPlayback = !settings.backgroundPlayback; Toast.makeText(this, "Background play ${if (settings.backgroundPlayback) "on" else "off"}", Toast.LENGTH_SHORT).show() }
-            PlayerShortcut.MUTE -> player.volume = if (player.volume > 0) 0f else 1f
+            PlayerShortcut.MUTE -> toggleMute()
             PlayerShortcut.EQUALIZER, PlayerShortcut.EFFECTS -> control(15)
             PlayerShortcut.SLEEP -> control(10)
             PlayerShortcut.LOOP -> control(9)
@@ -741,8 +934,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun control(index: Int) {
         val player = controller ?: return
         when (index) {
-            0 -> { val values = floatArrayOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
-                MaterialAlertDialogBuilder(this).setTitle("Playback speed").setItems(values.map { "${it}×" }.toTypedArray()) { _, i -> player.setPlaybackSpeed(values[i]); updateSpeed() }.show() }
+            0 -> speedMenu(player)
             1 -> MaterialAlertDialogBuilder(this).setTitle("Aspect ratio").setItems(arrayOf("Fit", "Fill / stretch", "Crop / zoom")) { _, i -> settings.aspectRatio = i; video.resizeMode = intArrayOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_FILL, AspectRatioFrameLayout.RESIZE_MODE_ZOOM)[i] }.show()
             2 -> subtitlePicker.launch(arrayOf("*/*"))
             3 -> MaterialAlertDialogBuilder(this).setTitle("Subtitle size").setItems(arrayOf("Small", "Medium", "Large")) { _, i -> settings.subtitleSize = i; updateSubtitleStyle(scale = intArrayOf(65, 100, 140)[i], overrideFont = true); persistSubtitlePreferences() }.show()
@@ -766,9 +958,11 @@ class PlayerActivity : AppCompatActivity() {
                 } else info("A–B repeat", "B must be at least half a second after A.")
             }
             8 -> { loopA = null; player.sendCustomCommand(SessionCommand("SET_LOOP", Bundle.EMPTY), Bundle().apply { putLong("a", -1); putLong("b", -1) }) }
-            9 -> MaterialAlertDialogBuilder(this).setTitle("Loop / shuffle").setItems(arrayOf("Off", "Repeat one", "Repeat all", "Shuffle")) { _, i ->
-                player.repeatMode = when (i) { 1 -> Player.REPEAT_MODE_ONE; 2 -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }; player.shuffleModeEnabled = i == 3
-            }.show()
+            9 -> MaterialAlertDialogBuilder(this).setTitle("Playback order")
+                .setSingleChoiceItems(arrayOf("Continue in order", "Repeat one", "Repeat entire list", "Shuffle"),
+                    when { player.shuffleModeEnabled -> 3; player.repeatMode == Player.REPEAT_MODE_ONE -> 1; player.repeatMode == Player.REPEAT_MODE_ALL -> 2; else -> 0 }) { dialog, i ->
+                    settings.queueOrder = i; applyQueueOrder(player); updateQueueControls(); dialog.dismiss()
+                }.setNegativeButton("Close", null).show()
             10 -> MaterialAlertDialogBuilder(this).setTitle("Sleep timer").setItems(arrayOf("Off", "15 minutes", "30 minutes", "60 minutes")) { _, i ->
                 sendCommand(player, "SLEEP_TIMER", Bundle().apply { putLong("minutes", longArrayOf(0, 15, 30, 60)[i]) }, "Sleep timer updated")
             }.show()
@@ -832,6 +1026,18 @@ class PlayerActivity : AppCompatActivity() {
                 box.addView(seek); return seek
             }
             val bands = frequencies.indices.map { index -> slider("${frequencies[index]} Hz · millibels", low, high, levels.getOrElse(index) { 0 }) }
+            if (bands.isNotEmpty()) {
+                val presets = arrayOf("Flat", "Bass", "Treble", "Voice", "Cinema")
+                box.addView(button("Equalizer presets") {
+                    MaterialAlertDialogBuilder(this).setTitle("Equalizer preset").setItems(presets) { _, preset ->
+                        enabled.isChecked = true
+                        bands.forEachIndexed { index, bar ->
+                            val level = com.tplayer.mediaplayer.playback.EqualizerPresets.level(preset, frequencies[index], low, high)
+                            bar.progress = level - low
+                        }
+                    }.show()
+                })
+            }
             box.addView(button("Reset bands to flat") { bands.forEach { it.progress = -low } })
             val bass = if (state.getBoolean("bass")) slider("Bass strength", 0, 1000, state.getInt("bassStrength")) else null
             val virtual = if (state.getBoolean("virtualizer")) slider("Virtualizer strength", 0, 1000, state.getInt("virtualizerStrength")) else null
@@ -926,7 +1132,7 @@ class PlayerActivity : AppCompatActivity() {
             lastCaptionHtml = plain; lastCaptionStyle = style
         }
         externalCaption.visibility = if (externalCaption.text.isEmpty()) View.GONE else View.VISIBLE
-        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) dp(100) else 0
+        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) bottom.height.coerceAtLeast(dp(144)) else 0
         val layout = externalCaption.layoutParams as FrameLayout.LayoutParams
         if (layout.bottomMargin != margin) { layout.bottomMargin = margin; externalCaption.layoutParams = layout }
     }
@@ -991,9 +1197,9 @@ class PlayerActivity : AppCompatActivity() {
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && player.hasNextMediaItem()) player.seekToNextMediaItem()
             KeyEvent.KEYCODE_SPACE -> if (player.isPlaying) player.pause() else startPlayback(player)
-            KeyEvent.KEYCODE_DPAD_LEFT -> player.seekTo((player.currentPosition - settings.seekMs).coerceAtLeast(0))
-            KeyEvent.KEYCODE_DPAD_RIGHT -> player.seekTo(player.currentPosition + settings.seekMs)
-            KeyEvent.KEYCODE_M -> player.volume = if (player.volume > 0) 0f else 1f
+            KeyEvent.KEYCODE_DPAD_LEFT -> seekRelative(false)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> seekRelative(true)
+            KeyEvent.KEYCODE_M -> toggleMute()
             KeyEvent.KEYCODE_F -> toggleFullscreen()
             else -> return super.onKeyDown(keyCode, event)
         }

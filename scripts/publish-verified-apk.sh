@@ -7,6 +7,16 @@ git fetch origin main
 test "$(git rev-parse origin/main)" = "$revision" || { echo 'Main advanced; refusing to publish a stale APK'; exit 1; }
 python3 scripts/package-pages.py
 (cd _site/downloads && sha256sum -c SHA256SUMS.txt)
+# Keep a permanent direct download independent of Pages deployment delays.
+version="$(python3 -c 'import json; print(json.load(open("_site/build-info.json"))["version"])')"
+tag="v${version}-${revision:0:7}"
+if ! gh release view "$tag" >/dev/null 2>&1; then
+  if ! gh release create "$tag" _site/downloads/* --target "$revision" --prerelease \
+    --title "TN-Player $version · verified Android test build" \
+    --notes "Built from $revision. Source checks, APK assembly, Android API 28 and API 34 debug device tests passed. This is a debug-signed test APK (not the optimized release). Android may require a matching signing certificate for upgrades. The corresponding native decoder sources and APK checksum are included."; then
+    echo "::warning::Could not create GitHub Release; continuing with Pages publication."
+  fi
+fi
 mkdir -p downloads
 cp _site/downloads/* downloads/
 cp _site/build-info.json build-info.json

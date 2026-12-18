@@ -35,7 +35,7 @@ class GestureDeviceTest {
     private fun exercise(capture: Boolean) {
         val settings = Settings(DevicePlayback.context)
         val previous = settings.backupValues()
-        settings.gestures = true; settings.autoPip = false
+        settings.gestures = true; settings.autoPip = false; settings.seekMs = 10000
         GestureSlot.values().forEach { settings.setGestureAction(it, GesturePolicy.default(it)) }
         val uri = DevicePlayback.fixture("video-fixture.mp4")
         if (capture) runBlocking {

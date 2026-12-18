@@ -42,7 +42,7 @@ enum class GestureSlot(val label: String) {
 }
 enum class GestureAction(val label: String) {
     CONTROLS("Show / hide controls"), PLAY_PAUSE("Play / pause"), SEEK("Seek · direction follows gesture"),
-    SEEK_BACK("Seek backward 10 s"), SEEK_FORWARD("Seek forward 10 s"), BRIGHTNESS("Brightness"),
+    SEEK_BACK("Seek backward"), SEEK_FORWARD("Seek forward"), BRIGHTNESS("Brightness"),
     VOLUME("Volume"), SPEED("Playback speed"), NONE("None")
 }
 object GesturePolicy {

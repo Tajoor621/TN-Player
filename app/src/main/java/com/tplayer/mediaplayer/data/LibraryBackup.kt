@@ -106,9 +106,9 @@ object BackupFormat {
             Bookmark(uri = media.uri, title = media.title, position = position)
         }
         val prefs = root.getJSONObject("preferences"); val values = mutableMapOf<String, Any>()
-        for (key in listOf("tunneledPlayback", "preloadNext", "releasePausedInBackground", "gestureVolumeRight", "doubleTapPlayPause", "showPlayerClock", "showPlayerBattery", "showRemainingTime", "autoPip", "resume", "hidden", "gestures", "amoled", "embeddedSubtitleStyles", "subtitleBackground", "libraryGrid", "libraryDescending", "fieldDuration", "fieldSize", "fieldResolution", "fieldPath", "fieldDate", "fieldPlayed", "fieldFrameRate", "fieldType", "skipUnreadable", "backgroundPlayback", "videoDisplay", "showPlayerShortcuts", "mirror", "verticalFlip", "playerNight"))
+        for (key in listOf("tunneledPlayback", "preloadNext", "releasePausedInBackground", "gestureVolumeRight", "doubleTapPlayPause", "showPlayerClock", "showPlayerBattery", "showRemainingTime", "autoPip", "resume", "hidden", "gestures", "amoled", "embeddedSubtitleStyles", "subtitleBackground", "libraryGrid", "libraryDescending", "fieldDuration", "fieldSize", "fieldResolution", "fieldPath", "fieldDate", "fieldPlayed", "fieldFrameRate", "fieldType", "eqEnabled", "startFullscreen", "skipUnreadable", "backgroundPlayback", "videoDisplay", "showPlayerShortcuts", "mirror", "verticalFlip", "playerNight"))
             if (prefs.has(key)) { require(prefs.get(key) is Boolean); values[key] = prefs.getBoolean(key) }
-        for ((key, range) in mapOf("decoderPreference" to 0..2, "theme" to -1..2, "subtitleSize" to 0..2, "subtitleFont" to 0..2, "subtitlePosition" to 0..35, "aspectRatio" to 0..2, "libraryMode" to 0..2, "librarySort" to 0..9, "minimumSeconds" to 0..3600, "playerOrientation" to 0..2)) {
+        for ((key, range) in mapOf("bass" to 0..1000, "virtualizer" to 0..1000, "queueOrder" to 0..3, "decoderPreference" to 0..2, "theme" to -1..2, "subtitleSize" to 0..2, "subtitleFont" to 0..2, "subtitlePosition" to 0..35, "aspectRatio" to 0..2, "libraryMode" to 0..2, "librarySort" to 0..9, "minimumSeconds" to 0..3600, "playerOrientation" to 0..2)) {
             if (prefs.has(key)) { val number = prefs.getInt(key); require(number in range && (key != "theme" || number != 0)); values[key] = number }
         }
         for (slot in com.tplayer.mediaplayer.ui.GestureSlot.values()) {
@@ -123,6 +123,13 @@ object BackupFormat {
             val keys = prefs.getString("playerShortcuts")
             require(keys.length <= 512 && keys.split(',').all { key -> key.isEmpty() || PlayerShortcut.values().any { it.name == key } })
             values["playerShortcuts"] = keys
+        }
+        if (prefs.has("eqLevels")) {
+            val levels = prefs.getString("eqLevels")
+            require(levels.length <= 256 && (levels.isEmpty() || levels.split(',').let { parts ->
+                parts.size <= 32 && parts.all { value -> value.toIntOrNull()?.let { it in -32768..32767 } == true }
+            }))
+            values["eqLevels"] = levels
         }
         if (prefs.has("subtitleColor")) { val color = prefs.getInt("subtitleColor"); require(color in setOf(-1, -256, -16711681)); values["subtitleColor"] = color }
         if (prefs.has("controlTimeoutMs")) { val timeout = prefs.getInt("controlTimeoutMs"); require(timeout in setOf(0, 2000, 4000, 8000)); values["controlTimeoutMs"] = timeout }

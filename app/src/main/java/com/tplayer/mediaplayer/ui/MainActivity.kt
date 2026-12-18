@@ -34,7 +34,14 @@ import com.tplayer.mediaplayer.playback.QueueEntry
 import com.tplayer.mediaplayer.playback.StreamFormat
 import kotlinx.coroutines.*
 
+data class MediaPageKey(val video: Boolean?, val display: LibraryDisplay, val folder: IndexedFolder?, val query: String, val hidden: Boolean)
+data class CachedMediaPage(val items: List<LibraryItem>, val total: Int, val offset: Int, val timestamp: Long)
+
 class BrowserState : ViewModel() {
+    // Only short-lived, in-memory page snapshots; never persist access to revoked media.
+    val catalogPages = object : LinkedHashMap<MediaPageKey, CachedMediaPage>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MediaPageKey, CachedMediaPage>?) = size > 8
+    }
     var folder: DocumentFile? = null
     val parents = mutableListOf<DocumentFile>()
     var clipboard: Pair<DocumentFile, Boolean>? = null
@@ -52,7 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var observingMedia = false
     private val mediaObserver = object : android.database.ContentObserver(mediaHandler) {
         override fun onChange(selfChange: Boolean) {
-            libraryDirty = true; mediaHandler.removeCallbacks(refreshLibrary); mediaHandler.postDelayed(refreshLibrary, 750)
+            browser.catalogPages.clear(); libraryDirty = true; mediaHandler.removeCallbacks(refreshLibrary); mediaHandler.postDelayed(refreshLibrary, 750)
         }
     }
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -121,7 +128,7 @@ class MainActivity : AppCompatActivity() {
         get() = browser.clipboard
         set(value) { browser.clipboard = value }
     private var activePlaylist: Long? = null
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { renderScreen() }
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { browser.catalogPages.clear(); renderScreen() }
     private fun isIndexedScreen() = screen in setOf(Screen.VIDEOS, Screen.MUSIC, Screen.ALL_MEDIA)
     private fun libraryPermissions(): Array<String> = when {
         Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -322,6 +329,7 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED).joinToString { ContextCompat.checkSelfPermission(this, it).toString() }
         val changed = permissionState != lastPermissionState
         lastPermissionState = permissionState
+        if (changed) browser.catalogPages.clear()
         // Preserve folders, search results and scroll position on return from the player.
         val partialVideos = Build.VERSION.SDK_INT >= 34 && screen in setOf(Screen.VIDEOS, Screen.ALL_MEDIA) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
@@ -427,7 +435,11 @@ class MainActivity : AppCompatActivity() {
         })
         actions.addView(button("Choose folder") { openTree.launch(null) })
         actions.addView(button("Open files") { openFiles.launch(arrayOf("*/*")) })
-        actions.addView(button("Refresh") { showMedia(video) })
+        actions.addView(button("Refresh") { browser.catalogPages.clear(); showMedia(video) })
+        actions.addView(button("Play all") {
+            val items = indexedQueue.filter { it.indexedFolder == null }
+            if (items.isEmpty()) info("Play all", "Open a media folder or switch to Files view first.") else openQueue(items.first(), items)
+        })
         actions.addView(button("Resume last") { startActivity(Intent(this, PlayerActivity::class.java).putExtra("resume", true)) })
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val quickIcons = listOf(R.drawable.hub_music, R.drawable.hub_playlist, android.R.drawable.ic_menu_recent_history,
@@ -488,6 +500,11 @@ class MainActivity : AppCompatActivity() {
             } else if (exposed < loaded.size) { publish(); return }
             status.text = "Reading your media folders…"
             val requestedQuery = query
+            val key = MediaPageKey(video, display, current, requestedQuery, settings.hidden)
+            val cached = if (reset) browser.catalogPages[key]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.timestamp < 15000 } else null
+            if (cached != null) {
+                loaded.addAll(cached.items); offset = cached.offset; total = cached.total; publish(); return
+            }
             job = launchUi {
                 try {
                     if (reset && requestedQuery.isNotBlank()) delay(180)
@@ -496,6 +513,7 @@ class MainActivity : AppCompatActivity() {
                     val items = withContext(Dispatchers.Default) { page.entries.map { it.item(display) } }
                     ensureActive()
                     offset = page.nextOffset; total = page.total; loaded.addAll(items)
+                    if (reset) browser.catalogPages[key] = CachedMediaPage(items, total, offset, android.os.SystemClock.elapsedRealtime())
                     publish()
                 } catch (e: CancellationException) { throw e }
                 catch (e: SecurityException) {
@@ -544,6 +562,10 @@ class MainActivity : AppCompatActivity() {
         actions.addView(button("All media") { showAllMedia() })
         actions.addView(button("Refresh") { showFiles() })
         if (folder != null) {
+            actions.addView(button("Play folder") {
+                val files = adapter.selectable().filter { PlaybackPolicy.isPlayableFile(it.title, it.mimeType) }
+                if (files.isEmpty()) info("Play folder", "There are no recognized media files in this folder.") else openQueue(files.first(), files)
+            })
             actions.addView(button("Locations") { folder = null; parents.clear(); browser.searches[screen] = ""; showFiles() })
             actions.addView(button("Up") {
                 folder = if (parents.isNotEmpty()) parents.removeAt(parents.lastIndex) else null
@@ -921,6 +943,14 @@ class MainActivity : AppCompatActivity() {
         toggle("Preload next local playlist item · 1 MB, next play", settings.preloadNext) { settings.preloadNext = it }
         toggle("Release paused decoders after 10 s in background", settings.releasePausedInBackground) { settings.releasePausedInBackground = it }
         toggle("Resume unfinished media", settings.resume) { settings.resume = it }
+        toggle("Continue audio/video in background", settings.backgroundPlayback) { settings.backgroundPlayback = it }
+        toggle("Start playback in full screen", settings.startFullscreen) { settings.startFullscreen = it }
+        box.addView(button("Default playback order") {
+            MaterialAlertDialogBuilder(this).setTitle("Default playback order")
+                .setSingleChoiceItems(arrayOf("Continue in order", "Repeat one", "Repeat entire list", "Shuffle"), settings.queueOrder) { dialog, choice ->
+                    settings.queueOrder = choice; dialog.dismiss()
+                }.setNegativeButton("Close", null).show()
+        })
         toggle("Auto picture-in-picture for videos", settings.autoPip) { settings.autoPip = it }
         toggle("Show hidden files in chosen folders", settings.hidden) { settings.hidden = it }
         toggle("Player swipe and pinch gestures", settings.gestures) { settings.gestures = it }

@@ -1,5 +1,10 @@
 # Master specification: implementation status and solutions
 
+## 18 December 2026 — local playback upgrade
+
+Current source adds visible transport/seek/CC/settings controls, persistent queue modes, queue append/reorder/removal, precise speed/pitch, EQ presets, all-media supplementation, short-lived catalog caching and immediate controls taps. Both Android and optimized-release checks remain in CI; the public debug APK is only promoted after its required jobs pass. See README and the current Actions run for evidence. Below are historical integration notes rather than an active publication deferral.
+
+
 ## Gesture controls workflow — 3 November 2026 (feature prompt 2/3)
 
 Read FEATURE_STATUS.md and AUDIT.md before changes. Existing UI is
@@ -47,7 +52,7 @@ statistical proof. Twenty-four synthetic parser/CLI tests cover these paths.
 
 | Requirement | Current implementation | Remaining work / concrete solution |
 |---|---|---|
-| Identity, version, Android baseline | com.tplayer.mediaplayer; 1.0.0; API 21–34 build baseline | Maintain IDs; measure each release on supported Android versions |
+| Identity, version, Android baseline | com.tplayer.mediaplayer; 1.2.0 source; API 21–34 build baseline | Maintain IDs; measure each release on supported Android versions |
 | Application / multidex / debug checks | MultiDexApplication, StrictMode, WorkManager | Add DI only when feature boundaries need it |
 | Firebase crash/analytics/remote flags | Excluded; no telemetry by default | Add configured Firebase variant, consent persisted before SDK collection, Firebase Analytics (not a duplicate Google Analytics pipeline), consent withdrawal and deletion policy |
 | Image loading / thumbnails | Glide local video thumbnails and MediaStore album art; recycled-view cancellation; 16 MB memory/64 MB disk cache | Benchmark thumbnail throughput and removable-provider artwork |

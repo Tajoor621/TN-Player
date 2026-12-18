@@ -118,6 +118,12 @@ class Settings(context: Context) {
             .putBoolean("fieldDate", value.date).putBoolean("fieldPlayed", value.played)
             .putBoolean("fieldFrameRate", value.frameRate).putBoolean("fieldType", value.type)
             .putInt("minimumSeconds", value.minimumSeconds.coerceIn(0, 3600)).apply() }
+    var queueOrder: Int
+        get() = prefs.getInt("queueOrder", 0).coerceIn(0, 3)
+        set(value) { prefs.edit().putInt("queueOrder", value.coerceIn(0, 3)).apply() }
+    var startFullscreen: Boolean
+        get() = prefs.getBoolean("startFullscreen", false)
+        set(value) { prefs.edit().putBoolean("startFullscreen", value).apply() }
     var skipUnreadable: Boolean
         get() = prefs.getBoolean("skipUnreadable", true)
         set(value) { prefs.edit().putBoolean("skipUnreadable", value).apply() }
@@ -128,7 +134,7 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("videoDisplay", true)
         set(value) { prefs.edit().putBoolean("videoDisplay", value).apply() }
     var controlTimeoutMs: Int
-        get() = prefs.getInt("controlTimeoutMs", 4000).takeIf { it in setOf(0, 2000, 4000, 8000) } ?: 4000
+        get() = prefs.getInt("controlTimeoutMs", 8000).takeIf { it in setOf(0, 2000, 4000, 8000) } ?: 4000
         set(value) { prefs.edit().putInt("controlTimeoutMs", value.takeIf { it in setOf(0, 2000, 4000, 8000) } ?: 4000).apply() }
     var showPlayerShortcuts: Boolean
         get() = prefs.getBoolean("showPlayerShortcuts", true)
@@ -162,7 +168,7 @@ class Settings(context: Context) {
         "fieldDate" to libraryDisplay.date, "fieldPlayed" to libraryDisplay.played,
         "fieldFrameRate" to libraryDisplay.frameRate, "fieldType" to libraryDisplay.type,
         "minimumSeconds" to libraryDisplay.minimumSeconds,
-        "skipUnreadable" to skipUnreadable, "controlTimeoutMs" to controlTimeoutMs, "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
+        "eqEnabled" to eqEnabled, "eqLevels" to eqLevels, "bass" to bass, "virtualizer" to virtualizer, "queueOrder" to queueOrder, "startFullscreen" to startFullscreen, "skipUnreadable" to skipUnreadable, "controlTimeoutMs" to controlTimeoutMs, "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
         "mirror" to mirror, "verticalFlip" to verticalFlip, "playerNight" to playerNight, "playerOrientation" to playerOrientation,
         "playerShortcuts" to playerShortcuts.joinToString(",") { it.name }) + GestureSlot.values().associate { "gesture_${it.name}" to gestureAction(it).name }
     fun restoreValues(values: Map<String, Any>) {
@@ -171,7 +177,7 @@ class Settings(context: Context) {
             is Boolean -> editor.putBoolean(key, value)
             is Long -> editor.putLong(key, value)
             is Int -> editor.putInt(key, value)
-            is String -> if (key == "playerShortcuts" || GestureSlot.values().any { key == "gesture_${it.name}" }) editor.putString(key, value)
+            is String -> if (key == "playerShortcuts" || key == "eqLevels" || GestureSlot.values().any { key == "gesture_${it.name}" }) editor.putString(key, value)
         }
         check(editor.commit()) { "Collections restored, but preferences could not be saved." }
     }
