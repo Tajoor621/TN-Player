@@ -10,8 +10,8 @@ android {
         applicationId = "com.tplayer.mediaplayer"
         minSdk = 21
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
         multiDexEnabled = true
         val revision = providers.environmentVariable("GITHUB_SHA").orNull
             ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "local-unknown"

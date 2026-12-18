@@ -2,7 +2,7 @@
 
 ## 18 December 2026 — current release workflow
 
-The historical deferral is over. 1.1.0 CI run [50275898752](https://github.com/Tajoor621/TN-Player/actions/runs/50275898752) passed source compile, 96 JVM tests, Android API 28 device tests and APK assembly. API 34 validation was still running when this note was prepared. 1.2.0 adds device checks for direct controls and JVM EQ preset coverage. Current run results, not this document, authorize a verified debug APK. The optimized-release smoke runs independently with its own timeout. Physical Samsung-device and performance benchmarks remain unverified.
+The historical deferral is over. 1.1.0 CI run [50275898752](https://github.com/Tajoor621/TN-Player/actions/runs/50275898752) passed source compile, 96 JVM tests, Android API 28 device tests and APK assembly. API 34 validation was still running when this note was prepared. 1.2.0 passed source compilation, 97 JVM tests and APK assembly; the Android 9 landscape regression test identified hidden native skip controls. Version 1.2.1 restores them and compacts the landscape dock. Current validation is required before publication. Current run results, not this document, authorize a verified debug APK. The optimized-release smoke runs independently with its own timeout. Physical Samsung-device and performance benchmarks remain unverified.
 
 ## Historical source integration and validation
 

@@ -1,6 +1,6 @@
 # TN-Player gesture controls — source integration, 3 November 2026
 
-Current source (1.2.0) retains the single service-owned Media3 player and native Views. Control-only taps respond immediately, double-tap uses the selected 5/10/30-second interval, and subtitle mode supports horizontal adjacent cue seeking on timed external captions. Main pushes now run full Android debug checks; see current Actions evidence.
+Current source (1.2.1) retains the single service-owned Media3 player and native Views. Control-only taps respond immediately, double-tap uses the selected 5/10/30-second interval, and subtitle mode supports horizontal adjacent cue seeking on timed external captions. Main pushes now run full Android debug checks; see current Actions evidence.
 
 ## Controls
 

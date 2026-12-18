@@ -52,7 +52,7 @@ statistical proof. Twenty-four synthetic parser/CLI tests cover these paths.
 
 | Requirement | Current implementation | Remaining work / concrete solution |
 |---|---|---|
-| Identity, version, Android baseline | com.tplayer.mediaplayer; 1.2.0 source; API 21–34 build baseline | Maintain IDs; measure each release on supported Android versions |
+| Identity, version, Android baseline | com.tplayer.mediaplayer; 1.2.1 source; API 21–34 build baseline | Maintain IDs; measure each release on supported Android versions |
 | Application / multidex / debug checks | MultiDexApplication, StrictMode, WorkManager | Add DI only when feature boundaries need it |
 | Firebase crash/analytics/remote flags | Excluded; no telemetry by default | Add configured Firebase variant, consent persisted before SDK collection, Firebase Analytics (not a duplicate Google Analytics pipeline), consent withdrawal and deletion policy |
 | Image loading / thumbnails | Glide local video thumbnails and MediaStore album art; recycled-view cancellation; 16 MB memory/64 MB disk cache | Benchmark thumbnail throughput and removable-provider artwork |

@@ -61,6 +61,9 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var title: TextView
     private lateinit var shortcuts: HorizontalScrollView
     private lateinit var bottom: LinearLayout
+    private lateinit var dockQueueRow: LinearLayout
+    private lateinit var dockTransport: LinearLayout
+    private lateinit var dockTools: LinearLayout
     private lateinit var previousFile: com.google.android.material.button.MaterialButton
     private lateinit var nextFile: com.google.android.material.button.MaterialButton
     private lateinit var queuePosition: TextView
@@ -185,8 +188,8 @@ class PlayerActivity : AppCompatActivity() {
         resumeRequested = savedInstanceState?.getBoolean("resumeRequested") ?: false
         val frame = PlayerGestureFrame(this)
         video = (layoutInflater.inflate(R.layout.player_surface, frame, false) as PlayerView).apply {
-            setShowSubtitleButton(false); setShowNextButton(false); setShowPreviousButton(false)
-            setShowFastForwardButton(false); setShowRewindButton(false)
+            setShowSubtitleButton(true); setShowNextButton(true); setShowPreviousButton(true)
+            setShowFastForwardButton(true); setShowRewindButton(true)
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             controllerShowTimeoutMs = settings.controlTimeoutMs
             setControllerAnimationEnabled(false)
@@ -462,7 +465,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         queueRow.addView(queuePosition, LinearLayout.LayoutParams(0, dp(48), 1f))
         queueRow.addView(modeButton, LinearLayout.LayoutParams(dp(116), dp(48)))
-        bottom.addView(queueRow)
         val transport = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
         fun transportButton(label: String, description: String, id: String, action: () -> Unit) =
             chromeButton(label, action).apply { tag = id; contentDescription = description; textSize = 13f; maxLines = 1 }
@@ -480,7 +482,6 @@ class PlayerActivity : AppCompatActivity() {
         listOf(previousFile, seekBack, playPause, seekForward, nextFile).forEach { control ->
             transport.addView(control, LinearLayout.LayoutParams(0, dp(48), if (control === playPause) 1.3f else 1f))
         }
-        bottom.addView(transport)
         val tools = LinearLayout(this).apply { gravity = Gravity.CENTER }
         muteButton = chromeButton("Mute") { toggleMute() }.apply { tag = "mute-toggle" }
         val toolsButtons = listOf(
@@ -492,16 +493,39 @@ class PlayerActivity : AppCompatActivity() {
             chromeButton("Settings") { playbackSettingsMenu() }.apply { tag = "playback-settings"; contentDescription = "Playback settings" }
         )
         toolsButtons.forEach { tools.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f)) }
-        bottom.addView(tools)
+        dockQueueRow = queueRow; dockTransport = transport; dockTools = tools
         frame.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        layoutDock()
         updateQueueControls()
         unlock = chromeButton("Hold Unlock") { Toast.makeText(this, "Hold Unlock to restore controls", Toast.LENGTH_SHORT).show() }.apply {
             visibility = View.GONE; contentDescription = "Hold to unlock player controls"; tag = "hold-unlock"
             setOnLongClickListener { setLocked(false); true }
         }
         frame.addView(unlock, FrameLayout.LayoutParams(dp(110), dp(56), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(32); marginEnd = dp(24) })
-        video.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(148))
         applyDisplay()
+    }
+    private fun layoutDock() {
+        if (!::dockTools.isInitialized) return
+        // PlayerActivity handles rotation without recreation; reparent the same controls so
+        // session state, focus and listeners remain intact.
+        listOf(dockQueueRow, dockTransport, dockTools).forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        bottom.removeAllViews()
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            val compact = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            compact.addView(dockQueueRow, LinearLayout.LayoutParams(0, dp(48), 1.1f))
+            compact.addView(dockTransport, LinearLayout.LayoutParams(0, dp(48), 2f))
+            bottom.addView(compact, LinearLayout.LayoutParams(-1, dp(48)))
+        } else {
+            bottom.addView(dockQueueRow, LinearLayout.LayoutParams(-1, dp(48)))
+            bottom.addView(dockTransport, LinearLayout.LayoutParams(-1, dp(48)))
+        }
+        bottom.addView(dockTools, LinearLayout.LayoutParams(-1, dp(48)))
+        video.findViewById<View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(if (landscape) 100 else 148))
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::unlock.isInitialized && ::dockTools.isInitialized) { gestures.cancel(); layoutDock(); applySubtitleStyle(); updateChrome() }
     }
     private fun updateQueueControls() {
         if (!::previousFile.isInitialized) return
@@ -1132,7 +1156,7 @@ class PlayerActivity : AppCompatActivity() {
             lastCaptionHtml = plain; lastCaptionStyle = style
         }
         externalCaption.visibility = if (externalCaption.text.isEmpty()) View.GONE else View.VISIBLE
-        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) bottom.height.coerceAtLeast(dp(144)) else 0
+        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) (bottom.height.takeIf { it > 0 } ?: dp(if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 96 else 144)) else 0
         val layout = externalCaption.layoutParams as FrameLayout.LayoutParams
         if (layout.bottomMargin != margin) { layout.bottomMargin = margin; externalCaption.layoutParams = layout }
     }

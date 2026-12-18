@@ -4,7 +4,7 @@
 
 Reference: [public MX Player Android listing](https://play.google.com/store/apps/details?id=com.mxtech.videoplayer.ad). TN-Player independently implements comparable local playback functions, not proprietary code, UI, branding, online catalog or assets.
 
-| Capability | TN-Player 1.2.0 source |
+| Capability | TN-Player 1.2.1 source |
 |---|---|
 | Local audio/video & files | Combined catalog, indexed folders, authorized Documents/SD/USB, open multiple media, known formats including unusual extensions |
 | Foreground/background queue | Previous/next, sequential default, repeat and shuffle, add/reorder/remove, system media session and PiP |

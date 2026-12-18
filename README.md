@@ -2,7 +2,7 @@
 
 Local-first Android media player for video, music, and direct streams.
 
-**Also known as Noor E Sahar.** Package `com.tplayer.mediaplayer` · source version 1.2.0 · Android 5.0+ (minSdk 21, target/compileSdk 34).
+**Also known as Noor E Sahar.** Package `com.tplayer.mediaplayer` · source version 1.2.1 · Android 5.0+ (minSdk 21, target/compileSdk 34).
 
 [Project site](https://tajoor621.github.io/TN-Player/) · [Testing APK](https://tajoor621.github.io/TN-Player/#download) · [Source](https://github.com/Tajoor621/TN-Player) · [Feature status](FEATURE_STATUS.md)
 
@@ -12,7 +12,7 @@ TN-Player plays media you already have. It reads the device library and folders 
 
 This repository is a hardened playback and local-library core. It does not yet implement the entire master specification. See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exact boundaries. The tagline on the project site describes the goal; it is not a guarantee that every codec or DRM service can be played.
 
-> **Source version 1.2.0:** Main-branch changes run source checks, build APK artifacts, run Android 9/14 device suites, and publish the versioned debug APK and checksums to GitHub Releases and Pages only after its required source/build/debug-device jobs succeed. The website serves the last verified build until then. See [GitHub Actions](https://github.com/Tajoor621/TN-Player/actions).
+> **Source version 1.2.1:** Main-branch changes run source checks, build APK artifacts, run Android 9/14 device suites, and publish the versioned debug APK and checksums to GitHub Releases and Pages only after its required source/build/debug-device jobs succeed. The website serves the last verified build until then. See [GitHub Actions](https://github.com/Tajoor621/TN-Player/actions).
 
 The original logo is in `branding/`. Publishing is gated on successful Android validation. See [CONTENTS.md](CONTENTS.md), [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md), and [VALIDATION.md](VALIDATION.md).
 
@@ -49,9 +49,9 @@ The debug APK publication job requires successful source, build, native and API 
 
 Debug APKs may use different signing keys between runs. Android may reject an in-place update. Keep anything you need before uninstalling an older test build. Do not commit private development or release keys.
 
-## 1.2.0 local playback controls
+## 1.2.1 local playback controls
 
-- **Full playback dock:** Previous/Next file, adjustable relative seek, Play/Pause, queue position/order, Rotate, Lock, Mute, CC, Full screen, and Settings. The existing Media3 scrubber and center play/pause remain; controls show when playback opens and hide after the configurable timeout (8 seconds by default).
+- **Full playback dock:** Previous/Next file, adjustable relative seek, Play/Pause, queue position/order, Rotate, Lock, Mute, CC, Full screen, and Settings. The existing Media3 timeline and center transport controls remain; a compact landscape dock preserves their space. Controls show when playback opens and hide after the configurable timeout (8 seconds by default).
 - **Settings inside playback:** precise speed from 0.25× to 4× with optional pitch preservation, device EQ presets (flat/bass/treble/voice/cinema), native audio tracks, manual player volume, aspect ratio, sleep, subtitle display/position/timing, audio-only mode, background playback, auto PiP, decoder preference and customizable shortcuts.
 - **Queue management:** sequential playback is the initial default. Explicit repeat/shuffle selections persist across new lists. Tap the queue label to pick a file, append selected files from storage, move entries or remove them without deleting media. Play all/Play folder starts a bounded queue from the current accessible list.
 - **Responsive controls:** show/hide responds immediately to a single controls tap while a second tap still routes to the configured double-tap action. Subtitle gesture mode uses horizontal swipes for adjacent timed cues. Folder/media first-page snapshots are reused for 15 seconds and invalidated on refresh, indexed changes or permission changes.

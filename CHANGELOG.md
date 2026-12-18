@@ -1,5 +1,9 @@
 # TN-Player changelog
 
+## 1.2.1 — 18 December 2026 (source)
+
+- Preserve the original Media3 center transport controls and compact the new dock in landscape after the Android 9 regression check exposed hidden skip controls.
+
 ## 1.2.0 — 18 December 2026 (source)
 
 - Accessible full playback dock and unified in-player settings.
