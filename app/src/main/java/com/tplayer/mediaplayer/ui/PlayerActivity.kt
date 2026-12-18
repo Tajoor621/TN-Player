@@ -55,7 +55,7 @@ class PlayerActivity : AppCompatActivity() {
     private val captionStore by lazy { CaptionRepository.get(this) }
     private var lastCaptionHtml = ""
     private var lastCaptionStyle: List<Any>? = null
-    private val captionTicker = object : Runnable { override fun run() { renderCaptions(); renderStatus(); video.postDelayed(this, 50) } }
+    private val captionTicker = object : Runnable { override fun run() { renderCaptions(); renderStatus(); video.postDelayed(this, if (ui.captions != null && controller?.isPlaying == true) 50 else 250) } }
     private lateinit var top: LinearLayout
     private lateinit var title: TextView
     private lateinit var shortcuts: HorizontalScrollView
@@ -91,9 +91,13 @@ class PlayerActivity : AppCompatActivity() {
     private val settings by lazy { Settings(this) }
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            title.text = player.mediaMetadata.title?.toString() ?: "TN-Player"
+            val heading = player.mediaMetadata.title?.toString() ?: "TN-Player"
+            if (title.text.toString() != heading) title.text = heading
             if (resumeRequested && player.mediaItemCount > 0) { resumeRequested = false; startPlayback(player) }
-            renderCaptions(); updateSpeed(); updateAwake(); updatePip()
+            renderCaptions(); updateSpeed(); updateAwake()
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_AVAILABLE_COMMANDS_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED,
+                    Player.EVENT_TRACKS_CHANGED)) updatePip()
         }
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             gestures.cancel()
@@ -139,7 +143,7 @@ class PlayerActivity : AppCompatActivity() {
         video = (layoutInflater.inflate(R.layout.player_surface, frame, false) as PlayerView).apply {
             setShowSubtitleButton(true); setShowNextButton(true); setShowPreviousButton(true)
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            controllerShowTimeoutMs = 4000
+            controllerShowTimeoutMs = settings.controlTimeoutMs
             setBackgroundColor(android.graphics.Color.BLACK)
         }
         frame.addView(video, FrameLayout.LayoutParams(-1, -1))
@@ -322,8 +326,14 @@ class PlayerActivity : AppCompatActivity() {
         val mimes = source.getStringArrayListExtra("mimes")
         if (!queue.isNullOrEmpty()) {
             require(PlaybackPolicy.queueError(queue, queue.indices.map { titles?.getOrNull(it)?.take(1024) ?: "Media" }, queue.indices.map { mimes?.getOrNull(it)?.take(128).orEmpty() }) == null)
-            val items = queue.mapIndexedNotNull { index, value -> makeItem(Uri.parse(value), titles?.getOrNull(index) ?: "Media", mimes?.getOrNull(index)) }
-            if (items.isNotEmpty()) { player.setMediaItems(items); player.prepare(); player.play() }
+            val startIndex = source.getIntExtra("queueIndex", 0)
+            require(startIndex in queue.indices)
+            val items = queue.mapIndexed { index, value -> makeItem(Uri.parse(value), titles?.getOrNull(index) ?: "Media", mimes?.getOrNull(index)) ?: return }
+            val selected = items[startIndex]
+            val sameItem = player.currentMediaItem?.mediaId == selected.mediaId
+            val startPosition = if (sameItem && player.playbackState != Player.STATE_ENDED) player.currentPosition else C.TIME_UNSET
+            resumeRequested = false
+            player.setMediaItems(items, startIndex, startPosition); player.prepare(); player.play()
             return
         }
         if (source.action == Intent.ACTION_SEND_MULTIPLE) {
@@ -566,17 +576,36 @@ class PlayerActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle("Playing Queue · ${items.size}")
             .setSingleChoiceItems(items.map { it.mediaMetadata.title?.toString() ?: "Media" }.toTypedArray(), player.currentMediaItemIndex) { dialog, index ->
                 if (index != player.currentMediaItemIndex) launchUi {
-                    val saved = com.tplayer.mediaplayer.playback.PlaybackPersistence.get(this@PlayerActivity).historyFor(items[index].mediaId)
-                    player.seekTo(index, if (settings.resume && saved != null) PlaybackPolicy.resumePosition(saved.position, saved.duration) else 0)
-                    startPlayback(player)
+                    val saved = if (settings.resume) com.tplayer.mediaplayer.playback.PlaybackPersistence.get(this@PlayerActivity).historyFor(items[index].mediaId) else null
+                    if (controller === player && index < player.mediaItemCount && player.getMediaItemAt(index).mediaId == items[index].mediaId) {
+                        player.seekTo(index, if (saved != null) PlaybackPolicy.resumePosition(saved.position, saved.duration) else 0)
+                        startPlayback(player)
+                    }
                 }
                 dialog.dismiss()
             }.setNegativeButton("Close", null).show()
     }
     private fun displayMenu() {
-        MaterialAlertDialogBuilder(this).setTitle("Display Settings").setItems(arrayOf("Screen rotation", "Aspect ratio", "Night display", "Mirror mode", "Vertical flip", "Reset zoom", "Clock overlay", "Battery overlay", "Remaining time overlay")) { _, index ->
-            when (index) { 0 -> orientationMenu(); 1 -> control(1); 2 -> shortcut(PlayerShortcut.NIGHT); 3 -> shortcut(PlayerShortcut.MIRROR); 4 -> shortcut(PlayerShortcut.FLIP); 5 -> control(16); 6 -> { settings.showPlayerClock = !settings.showPlayerClock; statusSecond = -1; renderStatus() }; 7 -> { settings.showPlayerBattery = !settings.showPlayerBattery; statusSecond = -1; renderStatus() }; 8 -> { settings.showRemainingTime = !settings.showRemainingTime; statusSecond = -1; renderStatus() } }
+        MaterialAlertDialogBuilder(this).setTitle("Display Settings").setItems(arrayOf("Screen rotation", "Aspect ratio", "Night display", "Mirror mode", "Vertical flip", "Reset zoom", "Clock overlay", "Battery overlay", "Remaining time overlay", "Control visibility timeout", "Screen brightness", "Gesture controls", "Playback order")) { _, index ->
+            when (index) { 0 -> orientationMenu(); 1 -> control(1); 2 -> shortcut(PlayerShortcut.NIGHT); 3 -> shortcut(PlayerShortcut.MIRROR); 4 -> shortcut(PlayerShortcut.FLIP); 5 -> control(16); 6 -> { settings.showPlayerClock = !settings.showPlayerClock; statusSecond = -1; renderStatus() }; 7 -> { settings.showPlayerBattery = !settings.showPlayerBattery; statusSecond = -1; renderStatus() }; 8 -> { settings.showRemainingTime = !settings.showRemainingTime; statusSecond = -1; renderStatus() }; 9 -> controlTimeoutMenu(); 10 -> brightnessMenu(); 11 -> gestureMenu(); 12 -> control(9) }
         }.show()
+    }
+    private fun controlTimeoutMenu() {
+        val values = intArrayOf(2000, 4000, 8000, 0)
+        MaterialAlertDialogBuilder(this).setTitle("Hide playback controls")
+            .setSingleChoiceItems(arrayOf("After 2 seconds", "After 4 seconds", "After 8 seconds", "Keep visible"), values.indexOf(settings.controlTimeoutMs)) { dialog, index ->
+                settings.controlTimeoutMs = values[index]; video.controllerShowTimeoutMs = values[index]; video.showController(); dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
+    }
+    private fun brightnessMenu() {
+        val current = window.attributes.screenBrightness
+        val slider = SeekBar(this).apply { max = 100; progress = if (current < 0f) 50 else (current * 100).toInt().coerceIn(0, 100) }
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(16)); addView(slider) }
+        fun apply(value: Float) { window.attributes = window.attributes.apply { screenBrightness = value } }
+        MaterialAlertDialogBuilder(this).setTitle("Player screen brightness").setView(container)
+            .setNeutralButton("System default") { _, _ -> apply(-1f) }
+            .setPositiveButton("Apply") { _, _ -> apply((slider.progress / 100f).coerceAtLeast(.05f)) }
+            .setNegativeButton("Cancel", null).show()
     }
     private fun gestureMenu() { GestureSettings.show(this) { gestures.cancel() } }
 
@@ -833,8 +862,13 @@ class PlayerActivity : AppCompatActivity() {
         if (!::externalCaption.isInitialized) return
         val player = controller
         val captions = ui.captions?.takeIf { it.mediaId == player?.currentMediaItem?.mediaId }
-        video.subtitleView?.visibility = if (captions == null) View.VISIBLE else View.GONE
-        val plain = if (captions != null && player != null) captions.document.activeAt(player.currentPosition, captions.delayMs, captions.ratePermille).joinToString("<br>") { it.text.take(8192).replace("\n", "<br>") }.take(8192) else ""
+        val nativeVisibility = if (captions == null) View.VISIBLE else View.GONE
+        video.subtitleView?.let { if (it.visibility != nativeVisibility) it.visibility = nativeVisibility }
+        if (captions == null || player == null) {
+            if (externalCaption.visibility != View.GONE) externalCaption.visibility = View.GONE
+            return
+        }
+        val plain = captions.document.activeAt(player.currentPosition, captions.delayMs, captions.ratePermille).joinToString("<br>") { it.text.take(8192).replace("\n", "<br>") }.take(8192)
         val style = listOf(settings.subtitleColor, settings.subtitleFont, currentSubtitlePreferences().scale, settings.subtitleBackground, settings.embeddedSubtitleStyles, video.height, resources.configuration.fontScale)
         if (lastCaptionHtml != plain || lastCaptionStyle != style) {
             val parsed = androidx.core.text.HtmlCompat.fromHtml(plain.take(8192), androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).trimEnd()
@@ -845,7 +879,7 @@ class PlayerActivity : AppCompatActivity() {
             externalCaption.setBackgroundColor(if (settings.subtitleBackground && parsed.isNotEmpty()) 0xB0000000.toInt() else android.graphics.Color.TRANSPARENT)
             lastCaptionHtml = plain; lastCaptionStyle = style
         }
-        externalCaption.visibility = if (externalCaption.text.isEmpty() || captions == null) View.GONE else View.VISIBLE
+        externalCaption.visibility = if (externalCaption.text.isEmpty()) View.GONE else View.VISIBLE
         val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) dp(52) else 0
         val layout = externalCaption.layoutParams as FrameLayout.LayoutParams
         if (layout.bottomMargin != margin) { layout.bottomMargin = margin; externalCaption.layoutParams = layout }
@@ -877,7 +911,7 @@ class PlayerActivity : AppCompatActivity() {
             builder.setActions(specs.map { (action, label, icon) -> android.app.RemoteAction(
                 android.graphics.drawable.Icon.createWithResource(this, icon), label, label,
                 com.tplayer.mediaplayer.widget.PlaybackActions.pending(this, action)).apply {
-                    isEnabled = when (action) { "PREVIOUS" -> player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS); "NEXT" -> player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT); else -> true }
+                    isEnabled = when (action) { "PREVIOUS" -> player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && player.hasPreviousMediaItem(); "NEXT" -> player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && player.hasNextMediaItem(); else -> true }
                 } })
         }
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(settings.autoPip && !pinRequested && !locked && player?.isPlaying == true && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO))
@@ -908,6 +942,8 @@ class PlayerActivity : AppCompatActivity() {
         if (locked && keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return true
         val player = controller ?: return super.onKeyDown(keyCode, event)
         when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && player.hasNextMediaItem()) player.seekToNextMediaItem()
             KeyEvent.KEYCODE_SPACE -> if (player.isPlaying) player.pause() else startPlayback(player)
             KeyEvent.KEYCODE_DPAD_LEFT -> player.seekTo((player.currentPosition - settings.seekMs).coerceAtLeast(0))
             KeyEvent.KEYCODE_DPAD_RIGHT -> player.seekTo(player.currentPosition + settings.seekMs)
@@ -918,3 +954,4 @@ class PlayerActivity : AppCompatActivity() {
         return true
     }
 }
+

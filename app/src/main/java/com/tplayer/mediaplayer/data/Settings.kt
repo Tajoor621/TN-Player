@@ -120,6 +120,9 @@ class Settings(context: Context) {
     var videoDisplay: Boolean
         get() = prefs.getBoolean("videoDisplay", true)
         set(value) { prefs.edit().putBoolean("videoDisplay", value).apply() }
+    var controlTimeoutMs: Int
+        get() = prefs.getInt("controlTimeoutMs", 4000).takeIf { it in setOf(0, 2000, 4000, 8000) } ?: 4000
+        set(value) { prefs.edit().putInt("controlTimeoutMs", value.takeIf { it in setOf(0, 2000, 4000, 8000) } ?: 4000).apply() }
     var showPlayerShortcuts: Boolean
         get() = prefs.getBoolean("showPlayerShortcuts", true)
         set(value) { prefs.edit().putBoolean("showPlayerShortcuts", value).apply() }
@@ -152,7 +155,7 @@ class Settings(context: Context) {
         "fieldDate" to libraryDisplay.date, "fieldPlayed" to libraryDisplay.played,
         "fieldFrameRate" to libraryDisplay.frameRate, "fieldType" to libraryDisplay.type,
         "minimumSeconds" to libraryDisplay.minimumSeconds,
-        "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
+        "controlTimeoutMs" to controlTimeoutMs, "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
         "mirror" to mirror, "verticalFlip" to verticalFlip, "playerNight" to playerNight, "playerOrientation" to playerOrientation,
         "playerShortcuts" to playerShortcuts.joinToString(",") { it.name }) + GestureSlot.values().associate { "gesture_${it.name}" to gestureAction(it).name }
     fun restoreValues(values: Map<String, Any>) {
@@ -166,3 +169,4 @@ class Settings(context: Context) {
         check(editor.commit()) { "Collections restored, but preferences could not be saved." }
     }
 }
+

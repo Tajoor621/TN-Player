@@ -41,6 +41,18 @@ class MediaCatalogTest {
         assertEquals(expected.take(400), first.entries + second.entries)
         assertEquals(400, second.nextOffset)
     }
+    @Test fun prefetchedBatchesPreserveFolderBoundaryAndGlobalFileOrder() {
+        val rows = (1..1300).map { entry(it, path = "Movies/A/") } + entry(1500, path = "Movies/A/Child/")
+        val display = LibraryDisplay(mode = MediaViewMode.ALL_FOLDERS)
+        val folder = IndexedFolder("external_primary", "Movies/A/")
+        val first = collect(rows, display, folder, pageSize = 1000)
+        val second = collect(rows, display, folder, offset = first.nextOffset, pageSize = 1000)
+        assertEquals(1301, first.total)
+        assertTrue(first.entries.first().directory)
+        assertEquals(1300, (first.entries + second.entries).count { !it.directory })
+        assertEquals(1301, (first.entries + second.entries).map { it.uri }.distinct().size)
+        assertFalse(second.hasMore)
+    }
     @Test fun filtersAndUnknownMetadataDoNotCreateFakeEntriesOrExposeHiddenItems() {
         val rows = listOf(entry(1, title = ".secret"), entry(2, path = "Movies/.private/"), entry(3, duration = 5000), entry(4, duration = 60000))
         assertEquals(1, collect(rows, LibraryDisplay(minimumSeconds = 10)).entries.single().count)
@@ -51,3 +63,4 @@ class MediaCatalogTest {
         assertTrue(text.contains("Capture fps unknown")); assertFalse(text.contains("0.0 capture fps"))
     }
 }
+

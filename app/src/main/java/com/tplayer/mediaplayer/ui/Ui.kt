@@ -26,11 +26,15 @@ fun Context.input(title: String, initial: String = "", action: (String) -> Unit)
 class MediaAdapter(private val click: (LibraryItem) -> Unit, private val more: (LibraryItem) -> Unit, private val grid: Boolean = false, private val selection: com.tplayer.mediaplayer.data.FileSelection? = null, private val selected: (() -> Unit)? = null) : RecyclerView.Adapter<MediaAdapter.Holder>() {
     private var all: List<LibraryItem> = emptyList()
     private var rows: List<LibraryItem> = emptyList()
+    private val differ = androidx.recyclerview.widget.AsyncListDiffer(this, object : androidx.recyclerview.widget.DiffUtil.ItemCallback<LibraryItem>() {
+        override fun areItemsTheSame(old: LibraryItem, new: LibraryItem) = old.uri == new.uri
+        override fun areContentsTheSame(old: LibraryItem, new: LibraryItem) = old == new
+    })
     private var query = ""
     fun submit(items: List<LibraryItem>) { all = items; filter(query) }
-    fun filter(value: String) { query = value; rows = all.filter { (it.title.contains(value, true) || it.detail.contains(value, true)) }; notifyDataSetChanged() }
+    fun filter(value: String) { query = value; rows = if (value.isBlank()) all else all.filter { (it.title.contains(value, true) || it.detail.contains(value, true)) }; differ.submitList(rows) }
     fun selectable() = rows.filter { it.indexedFolder == null && it.detail != "Folder" }
-    fun refreshSelection() { notifyDataSetChanged() }
+    fun refreshSelection() { notifyItemRangeChanged(0, itemCount, "selection") }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val ctx = parent.context
         val row = LinearLayout(ctx).apply {
@@ -51,9 +55,9 @@ class MediaAdapter(private val click: (LibraryItem) -> Unit, private val more: (
         row.addView(menu, LinearLayout.LayoutParams(ctx.dp(56), ctx.dp(56)))
         return Holder(row, title, detail, menu, image, check)
     }
-    override fun getItemCount() = rows.size
+    override fun getItemCount() = differ.currentList.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = rows[position]
+        val item = differ.currentList[position]
         holder.title.text = item.title; holder.detail.text = item.detail
         holder.menu.visibility = if (item.indexedFolder != null) android.view.View.GONE else android.view.View.VISIBLE
         holder.detail.maxLines = if (grid) 4 else 3
@@ -66,22 +70,30 @@ class MediaAdapter(private val click: (LibraryItem) -> Unit, private val more: (
             .override(holder.itemView.context.dp(96), holder.itemView.context.dp(72)).centerCrop()
             .placeholder(android.R.drawable.ic_media_play).error(android.R.drawable.ic_media_play).into(holder.image)
         else holder.image.setImageResource(if (item.indexedFolder != null || item.detail == "Folder") com.tplayer.mediaplayer.R.drawable.ic_folder else android.R.drawable.ic_media_play)
+        bindSelection(holder, item)
+        holder.menu.contentDescription = "Options for ${item.title}"
+        holder.menu.setOnClickListener { more(item) }
+    }
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it == "selection" }) bindSelection(holder, differ.currentList[position])
+        else onBindViewHolder(holder, position)
+    }
+    private fun bindSelection(holder: Holder, item: LibraryItem) {
         val selectable = selection != null && item.indexedFolder == null && item.detail != "Folder"
         holder.check.setOnCheckedChangeListener(null)
         holder.check.visibility = if (selectable && selection?.active == true) android.view.View.VISIBLE else android.view.View.GONE
         holder.check.isChecked = selection?.contains(item.uri) == true
         holder.check.contentDescription = "Select ${item.title}"
         fun toggle() {
-            try { selection?.toggle(item); notifyDataSetChanged(); selected?.invoke() }
+            try { selection?.toggle(item); refreshSelection(); selected?.invoke() }
             catch (e: IllegalArgumentException) { holder.itemView.context.info("Selection", e.message.orEmpty()) }
         }
         holder.check.setOnCheckedChangeListener { _, _ -> toggle() }
         holder.itemView.isActivated = selection?.contains(item.uri) == true
         holder.itemView.setOnClickListener { if (selectable && selection?.active == true) toggle() else click(item) }
         holder.itemView.setOnLongClickListener { if (selectable) toggle() else more(item); true }
-        holder.menu.contentDescription = "Options for ${item.title}"
-        holder.menu.setOnClickListener { more(item) }
     }
     override fun onViewRecycled(holder: Holder) { Glide.with(holder.image.context.applicationContext).clear(holder.image); super.onViewRecycled(holder) }
     class Holder(row: LinearLayout, val title: TextView, val detail: TextView, val menu: MaterialButton, val image: ImageView, val check: CheckBox) : RecyclerView.ViewHolder(row)
 }
+

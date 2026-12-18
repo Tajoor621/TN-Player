@@ -37,8 +37,8 @@ class PlaybackActionReceiver : BroadcastReceiver() {
                     val result = player.sendCustomCommand(SessionCommand("TOGGLE_PLAYBACK", Bundle.EMPTY), Bundle.EMPTY)
                     result.addListener({ handler.removeCallbacks(timeout); finish() }, ContextCompat.getMainExecutor(context))
                 } else {
-                    if (action == "PREVIOUS" && player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) player.seekToPrevious()
-                    if (action == "NEXT" && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) player.seekToNext()
+                    if (action == "PREVIOUS" && player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+                    if (action == "NEXT" && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && player.hasNextMediaItem()) player.seekToNextMediaItem()
                     handler.post { handler.removeCallbacks(timeout); finish() }
                 }
             } catch (_: Exception) { handler.removeCallbacks(timeout); finish() }
@@ -69,3 +69,4 @@ class PlaybackWidget : AppWidgetProvider() {
         }
     }
 }
+

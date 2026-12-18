@@ -26,6 +26,12 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
     private val toggle = activity.button("Play") { player?.let { p ->
         if (p.isPlaying) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
     } }
+    private val previous = activity.button("‹") { player?.let { if (it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() } }.apply {
+        contentDescription = "Previous file"; minWidth = activity.dp(44); minimumWidth = activity.dp(44); setPadding(0, 0, 0, 0)
+    }
+    private val next = activity.button("›") { player?.let { if (it.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && it.hasNextMediaItem()) it.seekToNextMediaItem() } }.apply {
+        contentDescription = "Next file"; minWidth = activity.dp(44); minimumWidth = activity.dp(44); setPadding(0, 0, 0, 0)
+    }
     private var connection: ListenableFuture<MediaController>? = null
     private var player: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -43,7 +49,7 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
             contentDescription = "Open now playing"
             setOnClickListener { activity.startActivity(Intent(activity, PlayerActivity::class.java)) }
         }
-        addView(labels, LayoutParams(0, -2, 1f)); addView(toggle)
+        addView(labels, LayoutParams(0, -2, 1f)); addView(previous, LayoutParams(activity.dp(48), -2)); addView(toggle); addView(next, LayoutParams(activity.dp(48), -2))
         activity.lifecycle.addObserver(this)
     }
     override fun onStart(owner: LifecycleOwner) {
@@ -63,6 +69,8 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
         title.text = p.mediaMetadata.title?.toString() ?: "Now playing"
         toggle.text = if (p.isPlaying) "Pause" else "Play"
         toggle.contentDescription = "${toggle.text} ${title.text}"
+        previous.isEnabled = p.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && p.hasPreviousMediaItem()
+        next.isEnabled = p.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && p.hasNextMediaItem()
         handler.removeCallbacks(ticker); updateTime()
         if (p.isPlaying) handler.postDelayed(ticker, 1000)
     }
@@ -76,3 +84,4 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
         connection?.let { MediaController.releaseFuture(it) }; connection = null
     }
 }
+

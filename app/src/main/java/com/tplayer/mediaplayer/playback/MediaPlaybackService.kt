@@ -24,6 +24,7 @@ import kotlinx.coroutines.*
 @UnstableApi
 class MediaPlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var engine: ExoPlayer? = null
     private val diagnostics = PlaybackDiagnostics()
     private var recovery: PlaybackRecovery? = null
     private val performance = PlaybackPerformance()
@@ -40,6 +41,8 @@ class MediaPlaybackService : MediaSessionService() {
     private var historyRestore: Job? = null
     private var transition = 0L
     private var previousId: String? = null
+    private var checkpointTimeline: Timeline? = null
+    private var checkpointItems = emptyList<QueueEntry>()
     private var loopA = -1L
     private var loopB = -1L
     private var sleepDeadline = 0L
@@ -123,6 +126,7 @@ class MediaPlaybackService : MediaSessionService() {
                 setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 setHandleAudioBecomingNoisy(true); setWakeMode(C.WAKE_MODE_LOCAL)
             }
+        engine = player
         player.addAnalyticsListener(diagnostics)
         player.addAnalyticsListener(performance)
         power = PlaybackPowerController(player, tuning, performance, preloader).also { player.addListener(it) }
@@ -132,7 +136,13 @@ class MediaPlaybackService : MediaSessionService() {
         benchmark = PlaybackBenchmarkBridge(this, player, selector, renderers, performance, power!!, recovery!!, tuning)
         val activity = PendingIntent.getActivity(this, 0, Intent(this, PlayerActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player).setSessionActivity(activity)
+        // All system surfaces (notification, lock screen, Bluetooth and PlayerView)
+        // interpret the transport buttons as file navigation, not "restart current file".
+        val transport = object : ForwardingPlayer(player) {
+            override fun seekToPrevious() { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() }
+            override fun seekToNext() { if (player.hasNextMediaItem()) player.seekToNextMediaItem() }
+        }
+        session = MediaSession.Builder(this, transport).setSessionActivity(activity)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     if (controller.packageName != packageName && !controller.isTrusted) return MediaSession.ConnectionResult.reject()
@@ -303,11 +313,15 @@ class MediaPlaybackService : MediaSessionService() {
         val position = player.currentPosition.coerceAtLeast(0)
         persistence.recordHistory(History(item.mediaId, item.mediaMetadata.title?.toString() ?: "Media", position,
             player.duration.takeIf { it != C.TIME_UNSET } ?: 0, mimeType = item.localConfiguration?.mimeType ?: item.mediaMetadata.extras?.getString("mime").orEmpty()))
-        val items = (0 until player.mediaItemCount.coerceAtMost(1000)).map { index ->
-            val value = player.getMediaItemAt(index)
-            QueueEntry(value.localConfiguration?.uri?.toString() ?: value.mediaId,
-                value.mediaMetadata.title?.toString() ?: "Media", value.localConfiguration?.mimeType ?: value.mediaMetadata.extras?.getString("mime").orEmpty())
+        if (checkpointTimeline !== player.currentTimeline) {
+            checkpointTimeline = player.currentTimeline
+            checkpointItems = (0 until player.mediaItemCount.coerceAtMost(1000)).map { index ->
+                val value = player.getMediaItemAt(index)
+                QueueEntry(value.localConfiguration?.uri?.toString() ?: value.mediaId,
+                    value.mediaMetadata.title?.toString() ?: "Media", value.localConfiguration?.mimeType ?: value.mediaMetadata.extras?.getString("mime").orEmpty())
+            }
         }
+        val items = checkpointItems
         if (player.currentMediaItemIndex in items.indices) persistence.save(PlaybackCheckpoint(items, player.currentMediaItemIndex, if (player.playbackState == Player.STATE_ENDED) 0 else position, player.repeatMode, player.shuffleModeEnabled))
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -316,8 +330,9 @@ class MediaPlaybackService : MediaSessionService() {
         save(); handler.removeCallbacksAndMessages(null); historyRestore?.cancel()
         benchmark?.restoreOptionsOnDestroy()
         recovery?.release(); recovery = null
-        session?.run { player.removeListener(listener); player.release(); release() }; session = null
+        engine?.removeListener(listener); session?.run { player.release(); release() }; engine = null; session = null
         power?.release(); power = null
         effects.release(); PlaybackWidget.render(this, null); scope.cancel(); super.onDestroy()
     }
 }
+

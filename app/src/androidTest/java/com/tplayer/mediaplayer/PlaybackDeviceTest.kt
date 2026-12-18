@@ -113,6 +113,41 @@ class PlaybackDeviceTest {
             DevicePlayback.await("Home-screen playback action did not pause") { DevicePlayback.main { !controller.isPlaying } }
         } finally { DevicePlayback.stop(controller); scenario.close() }
     }
+    @Test fun indexedQueueStartsAtSelectedFileAndContinuesInBackground() {
+        val settings = com.tplayer.mediaplayer.data.Settings(DevicePlayback.context)
+        val oldBackground = settings.backgroundPlayback
+        val oldPip = settings.autoPip
+        settings.backgroundPlayback = true; settings.autoPip = false
+        val audio = DevicePlayback.fixture("audio-fixture.wav")
+        val video = DevicePlayback.fixture("video-fixture.mp4")
+        val intent = Intent(DevicePlayback.context, PlayerActivity::class.java)
+            .putStringArrayListExtra("queue", arrayListOf(audio.toString(), video.toString(), audio.toString()))
+            .putStringArrayListExtra("titles", arrayListOf("First", "Selected", "Last"))
+            .putStringArrayListExtra("mimes", arrayListOf("audio/wav", "video/mp4", "audio/wav"))
+            .putExtra("queueIndex", 1).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val scenario = ActivityScenario.launch<PlayerActivity>(intent)
+        val controller = DevicePlayback.controller()
+        try {
+            DevicePlayback.await("Selected file was not opened") {
+                DevicePlayback.main { controller.mediaItemCount == 3 && controller.currentMediaItemIndex == 1 && controller.isPlaying }
+            }
+            DevicePlayback.main { controller.pause(); controller.repeatMode = Player.REPEAT_MODE_OFF; controller.shuffleModeEnabled = false }
+            DevicePlayback.main { controller.seekToPrevious() }
+            DevicePlayback.await("Previous did not select the previous file") { DevicePlayback.main { controller.currentMediaItemIndex == 0 } }
+            DevicePlayback.main { controller.seekToNext() }
+            DevicePlayback.await("Next did not select the next file") { DevicePlayback.main { controller.currentMediaItemIndex == 1 } }
+            scenario.close()
+            DevicePlayback.context.sendBroadcast(Intent(DevicePlayback.context, com.tplayer.mediaplayer.widget.PlaybackActionReceiver::class.java).setAction("com.tplayer.NEXT"))
+            DevicePlayback.await("Background next did not select the final file") { DevicePlayback.main { controller.currentMediaItemIndex == 2 } }
+            DevicePlayback.context.sendBroadcast(Intent(DevicePlayback.context, com.tplayer.mediaplayer.widget.PlaybackActionReceiver::class.java).setAction("com.tplayer.PREVIOUS"))
+            DevicePlayback.await("Background previous did not select the selected file") { DevicePlayback.main { controller.currentMediaItemIndex == 1 } }
+            DevicePlayback.await("Selected item cannot seek") { DevicePlayback.main { controller.duration > 500 && controller.isCurrentMediaItemSeekable } }
+            DevicePlayback.main { controller.seekTo((controller.duration - 250).coerceAtLeast(0)); controller.play() }
+            DevicePlayback.await("Playback did not automatically continue to the next item") { DevicePlayback.main { controller.currentMediaItemIndex == 2 } }
+        } finally {
+            DevicePlayback.stop(controller); scenario.close(); settings.backgroundPlayback = oldBackground; settings.autoPip = oldPip
+        }
+    }
     @Test fun archiveRoundTripPreservesUnknownExtensionsAndRejectsTraversal() = runBlocking {
         val root = File(DevicePlayback.context.cacheDir, "archive-fixture-${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val source = File(root, "Source").apply { mkdir() }
@@ -192,3 +227,4 @@ class ColdRestoreTest {
         } finally { DevicePlayback.stop(controller); scenario.close(); com.tplayer.mediaplayer.subtitle.CaptionRepository.get(DevicePlayback.context).remove(saved.items[saved.index].uri) }
     }
 }
+

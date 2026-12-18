@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       build_apk:
-        description: 'Build APKs and run device validation after the remaining feature prompts are integrated'
+        description: 'Build APKs and run device validation for a manually selected branch'
         type: boolean
         default: false
 permissions:
@@ -64,7 +64,7 @@ jobs:
           name: source-review-reports
           path: app/build/reports/
   native-codecs:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_apk
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.build_apk)
     needs: source-review
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -173,3 +173,4 @@ jobs:
             app/build/reports/androidTests/
             app/build/reports/reference-ui/
             app/build/outputs/androidTest-results/
+

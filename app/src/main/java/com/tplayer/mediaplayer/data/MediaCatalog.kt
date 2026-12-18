@@ -65,7 +65,7 @@ data class CatalogPage(val entries: List<CatalogEntry>, val total: Int, val next
 /** Selection and sorting are independent of the provider's SQL dialect. Only a page prefix is retained. */
 class CatalogCollector(private val display: LibraryDisplay, private val current: IndexedFolder?,
     private val query: String, private val hidden: Boolean, private val offset: Int, private val pageSize: Int) {
-    init { require(offset >= 0 && pageSize in 1..500); require(offset <= Int.MAX_VALUE - pageSize) }
+    init { require(offset >= 0 && pageSize in 1..1000); require(offset <= Int.MAX_VALUE - pageSize) }
     private val order = comparator(display)
     private val files = PriorityQueue<CatalogEntry>(pageSize, Comparator { a, b -> order.compare(b, a) })
     private val folders = mutableMapOf<IndexedFolder, CatalogEntry>()
@@ -126,26 +126,34 @@ class CatalogCollector(private val display: LibraryDisplay, private val current:
 
 class MediaCatalog(private val context: Context) {
     suspend fun page(video: Boolean, display: LibraryDisplay, folder: IndexedFolder?, query: String,
-        hidden: Boolean, history: List<History>, offset: Int = 0): CatalogPage = withContext(Dispatchers.IO) {
-        val collector = CatalogCollector(display, folder, query, hidden, offset, 200)
+        hidden: Boolean, history: List<History>, offset: Int = 0, pageSize: Int = 200): CatalogPage = withContext(Dispatchers.IO) {
+        val collector = CatalogCollector(display, folder, query, hidden, offset, pageSize)
         val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = mutableListOf("_id", "_display_name", "duration", "_size", "mime_type", "date_modified")
         if (Build.VERSION.SDK_INT >= 29) projection += listOf("relative_path", "volume_name") else projection += "_data"
         if (video) { projection += listOf("width", "height"); if (Build.VERSION.SDK_INT >= 30) projection += "capture_framerate" }
         else projection += "album_id"
         val recent = history.associateBy { it.uri }
-        // Some vendor MediaStore implementations reject optional metadata columns.
+        // Limit work to the current folder on modern MediaStore when possible.
+        // The collector still validates volume and path; incompatible providers retry unfiltered.
+        val scoped = Build.VERSION.SDK_INT >= 29 && folder != null && folder.path.isNotBlank()
+        val selection = if (!scoped) null else if (display.mode == MediaViewMode.ALL_FOLDERS)
+            "volume_name = ? AND relative_path LIKE ? ESCAPE '!'" else "volume_name = ? AND relative_path = ?"
+        val arguments = if (!scoped || folder == null) null else arrayOf(folder.volume, if (display.mode == MediaViewMode.ALL_FOLDERS)
+            folder.path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%" else folder.path)
+        // Some vendor MediaStore implementations reject optional metadata columns or scoped selections.
         // Retry with essential columns rather than losing the entire library.
         val cursor = try {
-            context.contentResolver.query(collection, projection.toTypedArray(), null, null, "_id DESC")
+            context.contentResolver.query(collection, projection.toTypedArray(), selection, arguments, "_id DESC")
         } catch (e: IllegalArgumentException) {
             android.util.Log.w("TNPlayerStorage", "Optional media columns rejected; retrying", e)
             val essential = projection.filterNot { it in setOf("capture_framerate", "width", "height", "album_id") }
             context.contentResolver.query(collection, essential.toTypedArray(), null, null, "_id DESC")
         }
         checkNotNull(cursor) { "Android's media index is unavailable." }.use { c ->
-            fun string(name: String) = c.getColumnIndex(name).takeIf { it >= 0 }?.let { if (c.isNull(it)) "" else c.getString(it) }.orEmpty()
-            fun number(name: String) = c.getColumnIndex(name).takeIf { it >= 0 }?.let { if (c.isNull(it)) 0L else c.getLong(it) } ?: 0L
+            val columns = c.columnNames.withIndex().associate { it.value to it.index }
+            fun string(name: String) = (columns[name] ?: -1).takeIf { it >= 0 }?.let { if (c.isNull(it)) "" else c.getString(it) }.orEmpty()
+            fun number(name: String) = (columns[name] ?: -1).takeIf { it >= 0 }?.let { if (c.isNull(it)) 0L else c.getLong(it) } ?: 0L
             while (c.moveToNext()) {
                 currentCoroutineContext().ensureActive()
                 val volume = if (Build.VERSION.SDK_INT >= 29) string("volume_name").ifBlank { "external_primary" } else "external"
@@ -168,3 +176,4 @@ class MediaCatalog(private val context: Context) {
         collector.finish()
     }
 }
+

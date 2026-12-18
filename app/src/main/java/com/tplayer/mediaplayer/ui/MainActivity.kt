@@ -30,6 +30,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.tplayer.mediaplayer.R
 import com.tplayer.mediaplayer.data.*
 import com.tplayer.mediaplayer.playback.PlaybackPolicy
+import com.tplayer.mediaplayer.playback.QueueEntry
 import com.tplayer.mediaplayer.playback.StreamFormat
 import kotlinx.coroutines.*
 
@@ -47,11 +48,11 @@ class BrowserState : ViewModel() {
 class MainActivity : AppCompatActivity() {
     private val settings by lazy { Settings(this) }
     private val mediaHandler = Handler(Looper.getMainLooper())
-    private val refreshLibrary = Runnable { if (screen == Screen.VIDEOS || screen == Screen.MUSIC) renderScreen() }
+    private val refreshLibrary = Runnable { if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && screen in setOf(Screen.VIDEOS, Screen.MUSIC)) renderScreen() }
     private var observingMedia = false
     private val mediaObserver = object : android.database.ContentObserver(mediaHandler) {
         override fun onChange(selfChange: Boolean) {
-            mediaHandler.removeCallbacks(refreshLibrary); mediaHandler.postDelayed(refreshLibrary, 750)
+            libraryDirty = true; mediaHandler.removeCallbacks(refreshLibrary); mediaHandler.postDelayed(refreshLibrary, 750)
         }
     }
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -111,6 +112,11 @@ class MainActivity : AppCompatActivity() {
     private var screen = Screen.VIDEOS
     private var searchHandler: ((String) -> Unit)? = null
     private var documents: Map<String, DocumentFile> = emptyMap()
+    // A snapshot includes the next batch even before the user scrolls to it.
+    private var indexedQueue: List<LibraryItem> = emptyList()
+    private var indexedQuery = ""
+    private var libraryDirty = true
+    private var lastPermissionState: String? = null
     private var clipboard: Pair<DocumentFile, Boolean>?
         get() = browser.clipboard
         set(value) { browser.clipboard = value }
@@ -129,12 +135,12 @@ class MainActivity : AppCompatActivity() {
                         if (cursor.moveToFirst()) cursor.getString(0) else null
                     } ?: "Media"
                 }
-                play(LibraryItem(it.toString(), name))
+                play(LibraryItem(it.toString(), name), fromList = false)
             }
         }
     }
     private val openTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { retain(it, true); settings.tree = it.toString(); folder = DocumentFile.fromTreeUri(applicationContext, it); parents.clear(); showTab(3) }
+        uri?.let { retain(it, true); settings.tree = it.toString(); folder = DocumentFile.fromTreeUri(applicationContext, it); parents.clear(); if (screen == Screen.FILES) showFiles() else selectTab(3) }
     }
     private fun retain(uri: Uri, write: Boolean) {
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or if (write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0) }
@@ -272,6 +278,7 @@ class MainActivity : AppCompatActivity() {
     }
     override fun onStart() {
         super.onStart()
+        if (observingMedia) return
         try {
             contentResolver.registerContentObserver(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
             contentResolver.registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
@@ -279,12 +286,29 @@ class MainActivity : AppCompatActivity() {
         } catch (_: SecurityException) { contentResolver.unregisterContentObserver(mediaObserver) }
     }
     override fun onStop() {
-        if (screen in setOf(Screen.VIDEOS, Screen.MUSIC)) job?.cancel()
         mediaHandler.removeCallbacks(refreshLibrary)
-        if (observingMedia) { contentResolver.unregisterContentObserver(mediaObserver); observingMedia = false }
         super.onStop()
     }
-    override fun onResume() { super.onResume(); if (::content.isInitialized) renderScreen() }
+    override fun onDestroy() {
+        mediaHandler.removeCallbacks(refreshLibrary)
+        if (observingMedia) { contentResolver.unregisterContentObserver(mediaObserver); observingMedia = false }
+        super.onDestroy()
+    }
+    override fun onResume() {
+        super.onResume()
+        if (!::content.isInitialized) return
+        val permissionState = listOf(Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED).joinToString { ContextCompat.checkSelfPermission(this, it).toString() }
+        val changed = permissionState != lastPermissionState
+        lastPermissionState = permissionState
+        // Preserve folders, search results and scroll position on return from the player.
+        val partialVideos = Build.VERSION.SDK_INT >= 34 && screen == Screen.VIDEOS &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        if (!::adapter.isInitialized || changed || partialVideos || screen !in setOf(Screen.VIDEOS, Screen.MUSIC, Screen.FILES) ||
+            (libraryDirty && screen in setOf(Screen.VIDEOS, Screen.MUSIC))) renderScreen()
+    }
     private fun renderScreen() {
         when (screen) {
             Screen.FAVORITES -> showFavorites()
@@ -296,6 +320,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun setup(title: String): LinearLayout {
         job?.cancel(); content.removeAllViews(); searchHandler = null; selectAllHandler = null
+        indexedQueue = emptyList(); indexedQuery = ""; documents = emptyMap()
         val selectionScope = "$screen:${if (screen == Screen.FILES) folder?.uri else browser.mediaFolders[screen == Screen.VIDEOS]}"
         browser.selection.scope(selectionScope)
         selectionCounter = null; selectionActions = null
@@ -333,8 +358,9 @@ class MainActivity : AppCompatActivity() {
                 browser.mediaFolders[screen == Screen.VIDEOS] = item.indexedFolder
                 browser.searches[screen] = ""; showMedia(screen == Screen.VIDEOS)
             } else if (screen == Screen.FILES && item.detail == "Folder") {
-                folder?.let { parents += it }; folder = documents[item.uri]; showFiles()
-            } else if (screen == Screen.DOWNLOADS) downloadOptions(item) else play(item)
+                documents[item.uri]?.let { child -> folder?.let { parents += it }; folder = child; showFiles() }
+            } else if (screen == Screen.DOWNLOADS) downloadOptions(item)
+            else if (screen == Screen.FILES && !PlaybackPolicy.isPlayableFile(item.title, item.mimeType)) fileOptions(item) else play(item)
         }, { item ->
             if (item.indexedFolder != null) info(item.title, item.detail)
             else if (screen == Screen.FILES) fileOptions(item) else if (screen == Screen.DOWNLOADS) downloadOptions(item) else mediaOptions(item)
@@ -345,7 +371,7 @@ class MainActivity : AppCompatActivity() {
             adapter = this@MainActivity.adapter
         }
         content.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        adapter.filter(browser.searches[screen].orEmpty()); updateSelection()
+        if (screen !in setOf(Screen.VIDEOS, Screen.MUSIC)) adapter.filter(browser.searches[screen].orEmpty()); updateSelection()
         search.doAfterTextChanged { value ->
             val query = value?.toString().orEmpty()
             browser.searches[screen] = query
@@ -361,6 +387,7 @@ class MainActivity : AppCompatActivity() {
         when (value) { 1, 2 -> showMedia(value == 1); 3 -> showFiles(); 4 -> showStreams(); 5 -> showSettings() }
     }
     private fun showMedia(video: Boolean) {
+        libraryDirty = false
         val display = settings.libraryDisplay
         val current = browser.mediaFolders[video]
         val actions = setup(current?.name ?: if (display.mode == MediaViewMode.FILES) (if (video) "Videos" else "Music") else "Folders")
@@ -374,6 +401,7 @@ class MainActivity : AppCompatActivity() {
             browser.mediaFolders[video] = if (display.mode == MediaViewMode.ALL_FOLDERS) current.parent() else null
             browser.searches[screen] = ""; showMedia(video)
         })
+        actions.addView(button("Choose folder") { openTree.launch(null) })
         actions.addView(button("Open file") { openFile.launch(arrayOf("video/*", "audio/*")) })
         actions.addView(button("Refresh") { showMedia(video) })
         actions.addView(button("Resume last") { startActivity(Intent(this, PlayerActivity::class.java).putExtra("resume", true)) })
@@ -408,24 +436,39 @@ class MainActivity : AppCompatActivity() {
         if (!hasFull && !hasPartial) { status.text = "Grant library access to see media folders and file counts, or open an individual file. Files → Choose folder also supports SD/USB and document providers."; return }
         val loaded = mutableListOf<LibraryItem>()
         var offset = 0
+        var exposed = 0
+        var total = 0
         var query = browser.searches[screen].orEmpty()
         val more = button("Load more") {}
         actions.addView(more)
+        fun publish() {
+            exposed = minOf(exposed + 200, loaded.size)
+            indexedQueue = loaded.toList()
+            indexedQuery = query
+            adapter.submit(loaded.take(exposed)); updateSelection()
+            more.isEnabled = exposed < total
+            status.text = if (loaded.isEmpty()) "No matching accessible ${if (video) "video" else "audio"} media. Try Refresh, adjust filters or choose a folder." + if (hasPartial && !hasFull) " Only selected videos are accessible." else ""
+                else "${exposed} of ${total} · ${display.sort.label} ${if (display.descending) "↓" else "↑"}" +
+                    (current?.let { "\n${it.displayPath}" } ?: "") + if (hasPartial && !hasFull) " · Selected videos only" else ""
+        }
         fun load(reset: Boolean) {
-            job?.cancel(); more.isEnabled = false; status.text = "Reading your media folders…"
-            if (reset) { offset = 0; loaded.clear(); adapter.submit(emptyList()) }
+            job?.cancel(); more.isEnabled = false
+            if (reset) {
+                offset = 0; exposed = 0; total = 0; loaded.clear()
+                indexedQueue = emptyList()
+                adapter.submit(emptyList())
+            } else if (exposed < loaded.size) { publish(); return }
+            status.text = "Reading your media folders…"
+            val requestedQuery = query
             job = launchUi {
                 try {
-                    if (reset && query.isNotBlank()) delay(250)
-                    com.tplayer.mediaplayer.playback.PlaybackWorkGate.awaitPlaybackStart()
-                    // Local history cannot be blocked by an unavailable network-secret key.
+                    if (reset && requestedQuery.isNotBlank()) delay(180)
                     val history = localHistory().filter { it.uri.startsWith("content:") || it.uri.startsWith("file:") }
-                    val page = MediaCatalog(this@MainActivity).page(video, display, current, query, settings.hidden, history, offset)
-                    offset = page.nextOffset; loaded.addAll(page.entries.map { it.item(display) })
-                    adapter.submit(loaded.toList()); updateSelection(); more.isEnabled = page.hasMore
-                    status.text = if (loaded.isEmpty()) "No matching accessible ${if (video) "video" else "audio"} media. Try Refresh, adjust filters or choose a folder in Files." + if (hasPartial && !hasFull) " Only selected videos are accessible." else ""
-                        else "${loaded.size} of ${page.total} · ${display.sort.label} ${if (display.descending) "↓" else "↑"}" +
-                            (current?.let { "\n${it.displayPath}" } ?: "") + if (hasPartial && !hasFull) " · Selected videos only" else ""
+                    val page = MediaCatalog(this@MainActivity).page(video, display, current, requestedQuery, settings.hidden, history, offset, pageSize = 1000)
+                    val items = withContext(Dispatchers.Default) { page.entries.map { it.item(display) } }
+                    ensureActive()
+                    offset = page.nextOffset; total = page.total; loaded.addAll(items)
+                    publish()
                 } catch (e: CancellationException) { throw e }
                 catch (e: SecurityException) {
                     android.util.Log.w("TNPlayerStorage", "Media permission unavailable", e)
@@ -483,12 +526,12 @@ class MainActivity : AppCompatActivity() {
             try {
                 val recent = localHistory().associateBy { it.uri }
                 val snapshot = withContext(Dispatchers.IO) {
-                    val entries = target.listFiles().map { doc ->
+                    val entries = DocumentListing.read(this@MainActivity, target).map { row ->
                         ensureActive()
-                        val name = doc.name ?: "Untitled"; val directory = doc.isDirectory
-                        doc to LibraryItem(doc.uri.toString(), name, if (directory) "Folder" else "${doc.length() / 1024} KB" + (recent[doc.uri.toString()]?.let { " · Resume ${mediaTime(PlaybackPolicy.resumePosition(it.position, it.duration))}" } ?: ""), doc.type.orEmpty())
+                        val name = row.name; val directory = row.directory
+                        row.document to LibraryItem(row.document.uri.toString(), name, if (directory) "Folder" else "${row.bytes / 1024} KB" + (recent[row.document.uri.toString()]?.let { " · Resume ${mediaTime(PlaybackPolicy.resumePosition(it.position, it.duration))}" } ?: ""), row.mime)
                     }.filter { settings.hidden || !it.second.title.startsWith('.') }
-                        .sortedWith(compareBy<Pair<DocumentFile, LibraryItem>> { it.second.detail != "Folder" }.thenBy { it.second.title.lowercase() })
+                        .sortedWith(compareBy<Pair<DocumentFile, LibraryItem>> { it.second.detail != "Folder" }.thenBy { it.second.title.lowercase() }.thenBy { it.second.uri })
                     Triple(entries, target.name ?: "Folder", target.canWrite())
                 }
                 documents = snapshot.first.associate { it.first.uri.toString() to it.first }
@@ -581,11 +624,26 @@ class MainActivity : AppCompatActivity() {
             launchUi { dao.saveStream(SavedStream(value, name, StreamFormat.values()[format.selectedItemPosition].mimeType)); dialog.dismiss(); play(LibraryItem(value, name, mimeType = StreamFormat.values()[format.selectedItemPosition].mimeType)); showStreams() }
         } }; dialog.show()
     }
-    private fun play(item: LibraryItem) {
+    private fun play(item: LibraryItem, fromList: Boolean = true) {
         com.tplayer.mediaplayer.playback.PlaybackWorkGate.opening()
-        if (screen in setOf(Screen.VIDEOS, Screen.MUSIC)) job?.cancel()
-        val uri = Uri.parse(item.uri)
-        val intent = Intent(this, PlayerActivity::class.java).setData(uri).putExtra("title", item.title.take(1024)).putExtra("mime", item.mimeType.take(128)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val candidates = if (!fromList) emptyList() else when (screen) {
+            Screen.VIDEOS, Screen.MUSIC -> indexedQueue.takeIf { indexedQuery == browser.searches[screen].orEmpty() }.orEmpty().filter { it.indexedFolder == null }
+            Screen.FILES -> adapter.selectable().filter { PlaybackPolicy.isPlayableFile(it.title, it.mimeType) }
+            Screen.PLAYLIST, Screen.FAVORITES, Screen.HISTORY -> adapter.selectable()
+            else -> emptyList()
+        }
+        val queue = PlaybackPolicy.queueWindow(candidates.map { QueueEntry(it.uri, it.title.take(1024), it.mimeType.take(128)) },
+            QueueEntry(item.uri, item.title.take(1024), item.mimeType.take(128)))
+        val intent = Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (queue.items.size > 1) {
+            if (queue.items.size < candidates.size) Toast.makeText(this, "Queued ${queue.items.size} nearby files (Android queue limit).", Toast.LENGTH_SHORT).show()
+            intent.putStringArrayListExtra("queue", ArrayList(queue.items.map { it.uri }))
+                .putStringArrayListExtra("titles", ArrayList(queue.items.map { it.title }))
+                .putStringArrayListExtra("mimes", ArrayList(queue.items.map { it.mimeType }))
+                .putExtra("queueIndex", queue.index)
+        } else {
+            intent.setData(Uri.parse(item.uri)).putExtra("title", item.title.take(1024)).putExtra("mime", item.mimeType.take(128))
+        }
         startActivity(intent)
     }
     private fun mediaOptions(item: LibraryItem) {
@@ -843,3 +901,4 @@ class MainActivity : AppCompatActivity() {
     }
     private fun help() { info("TN-Player help", "Videos/Music: grant library access to see media folders and counts, tap a folder to open it, or use Open file. View & layout offers All folders, Files, Folders, list/grid, sorting, fields and minimum duration. Folder counts include only accessible indexed media; Files → Choose folder opens other document-provider folders. Selected-video access is supported on Android 14.\n\nFiles: choose a folder, tap a folder to enter, or use ⋮ for copy, move, rename, share and delete. Copy/move supports individual files. Android controls which folders are accessible.\n\nPlayer: use built-in controls for seeking, audio/subtitle tracks and speed. More offers A–B repeat, bookmarks, external timed subtitles, subtitle delay/speed correction and SRT export, aspect ratio and sleep timer. Timed captions are restored locally for recent files. Player → More → More → Gesture controls changes swipe sides and double-tap action; Display Settings toggles clock, battery and remaining time. PiP requires Android 8+ and device support. Audio continues in the background.\n\nStreams: add a direct HTTPS or RTSP media URL. Web page links and DRM-locked services are not media URLs. Downloads support direct HTTPS files only.\n\nLibrary menu: favorites, history, playlists and downloads. No sample files are shown as your own media.\n\nThis is the native core build. Bundled fallback covers AC3/EAC3/DTS/TrueHD audio and AV1/VP9 video; this is not universal format support. Player More → More → Decoder diagnostics lists detected tracks and active decoders. SMB/FTP, casting, encrypted vault, advanced PCM processing and additional widget types require further development.") }
 }
+
