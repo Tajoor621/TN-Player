@@ -84,4 +84,3 @@ class NowPlayingBar(private val activity: MainActivity) : LinearLayout(activity)
         connection?.let { MediaController.releaseFuture(it) }; connection = null
     }
 }
-

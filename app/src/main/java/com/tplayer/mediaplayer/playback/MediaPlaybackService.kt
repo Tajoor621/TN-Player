@@ -335,4 +335,3 @@ class MediaPlaybackService : MediaSessionService() {
         effects.release(); PlaybackWidget.render(this, null); scope.cancel(); super.onDestroy()
     }
 }
-

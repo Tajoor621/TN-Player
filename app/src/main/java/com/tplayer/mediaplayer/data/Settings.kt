@@ -169,4 +169,3 @@ class Settings(context: Context) {
         check(editor.commit()) { "Collections restored, but preferences could not be saved." }
     }
 }
-

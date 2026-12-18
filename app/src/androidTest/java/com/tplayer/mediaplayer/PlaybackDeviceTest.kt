@@ -227,4 +227,3 @@ class ColdRestoreTest {
         } finally { DevicePlayback.stop(controller); scenario.close(); com.tplayer.mediaplayer.subtitle.CaptionRepository.get(DevicePlayback.context).remove(saved.items[saved.index].uri) }
     }
 }
-

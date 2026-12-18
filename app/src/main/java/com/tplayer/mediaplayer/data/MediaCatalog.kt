@@ -176,4 +176,3 @@ class MediaCatalog(private val context: Context) {
         collector.finish()
     }
 }
-

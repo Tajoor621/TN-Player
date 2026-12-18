@@ -96,4 +96,3 @@ class MediaAdapter(private val click: (LibraryItem) -> Unit, private val more: (
     override fun onViewRecycled(holder: Holder) { Glide.with(holder.image.context.applicationContext).clear(holder.image); super.onViewRecycled(holder) }
     class Holder(row: LinearLayout, val title: TextView, val detail: TextView, val menu: MaterialButton, val image: ImageView, val check: CheckBox) : RecyclerView.ViewHolder(row)
 }
-

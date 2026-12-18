@@ -63,4 +63,3 @@ class MediaCatalogTest {
         assertTrue(text.contains("Capture fps unknown")); assertFalse(text.contains("0.0 capture fps"))
     }
 }
-

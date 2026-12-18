@@ -173,4 +173,3 @@ jobs:
             app/build/reports/androidTests/
             app/build/reports/reference-ui/
             app/build/outputs/androidTest-results/
-

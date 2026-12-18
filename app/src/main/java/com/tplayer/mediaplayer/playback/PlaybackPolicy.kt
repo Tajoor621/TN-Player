@@ -72,4 +72,3 @@ object PlaybackPolicy {
     }
     fun validLoop(a: Long, b: Long): Boolean = a >= 0 && b > a && b - a >= 500
 }
-
