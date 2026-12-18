@@ -1,1 +1,2 @@
-09a591ff763ca33fa23eda4bf8d20d68f78c04a5fe40cee5f587efb4223dd604  TN-Player-1.0.0-debug.apk
+4fd501994bd6263583df8fb4290e48d1dc37c86a38b13b15813324d9d1137ed7  TN-Player-1.2.1-debug.apk
+67e90bb3bbfe9d9157aedca885a8c9f4d774d621ceb06ec0010b884bf7ac4956  TN-Player-native-sources.tar.xz

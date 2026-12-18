@@ -1,7 +1,11 @@
 {
   "app": "TN-Player",
-  "version": "1.0.0",
-  "commit": "18c0426e2e683cb0add4bec86607d78e018677ce",
-  "apk_sha256": "09a591ff763ca33fa23eda4bf8d20d68f78c04a5fe40cee5f587efb4223dd604",
-  "apk_bytes": 11635069
+  "version": "1.2.1",
+  "commit": "831ec2425c858b0ae6c57bb1c80ad663eefa6835",
+  "apk_sha256": "4fd501994bd6263583df8fb4290e48d1dc37c86a38b13b15813324d9d1137ed7",
+  "apk_bytes": 19335262,
+  "apk_signer_sha256": "62a2449241f9baedd4958000ea446fc03b822899766cfc1a7faaba12c9290923",
+  "native_sources": "TN-Player-native-sources.tar.xz",
+  "native_sources_sha256": "67e90bb3bbfe9d9157aedca885a8c9f4d774d621ceb06ec0010b884bf7ac4956",
+  "native_sources_bytes": 15741880
 }
