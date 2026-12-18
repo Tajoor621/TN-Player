@@ -35,6 +35,15 @@ class QueueWindowTest {
         val selected = item(99)
         assertEquals(PlaybackPolicy.QueueWindow(listOf(selected), 0), PlaybackPolicy.queueWindow(listOf(item(1), item(2)), selected))
     }
+    @Test fun uncommonLocalMediaExtensionsAreDiscoverableWithoutClaimingDecoderSupport() {
+        listOf("Voice.opus", "Concert.mka", "Lossless.ape", "Recording.amr", "Disc.ac3", "Track.alac").forEach {
+            assertEquals(PlaybackPolicy.MediaKind.AUDIO, PlaybackPolicy.mediaKind(it, "application/octet-stream"))
+        }
+        listOf("Film.mts", "Clip.vob", "Movie.rm", "Camera.mxf", "Clip.OGV").forEach {
+            assertEquals(PlaybackPolicy.MediaKind.VIDEO, PlaybackPolicy.mediaKind(it, ""))
+        }
+        assertNull(PlaybackPolicy.mediaKind("notes.txt", "text/plain"))
+    }
     @Test fun fileBrowserRecognizesPlayableMediaWithoutQueueingDocuments() {
         assertTrue(PlaybackPolicy.isPlayableFile("Episode.MKV", "application/octet-stream"))
         assertTrue(PlaybackPolicy.isPlayableFile("Track", "audio/opus"))

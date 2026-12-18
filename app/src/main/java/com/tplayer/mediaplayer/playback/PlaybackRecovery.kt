@@ -11,6 +11,7 @@ class PlaybackRecovery(private val player: ExoPlayer, private val selector: Reco
     private val renderers: TnRenderersFactory, private val diagnostics: PlaybackDiagnostics,
     private val softwareSupports: (Format) -> Boolean = SoftwareDecoders::supports,
     private val tunnelingRequested: () -> Boolean = { false },
+    private val skipUnreadable: () -> Boolean = { false },
     private val notify: (String) -> Unit) : Player.Listener {
     private val policy = DecoderFallbackPolicy()
     private val handler = Handler(player.applicationLooper)
@@ -97,10 +98,26 @@ class PlaybackRecovery(private val player: ExoPlayer, private val selector: Reco
                 if (seekable) player.seekTo(itemIndex, position)
                 player.prepare(); player.playWhenReady = playing
             }
+            return
         } else if (format != null && decoderFailure) {
             notice("${CodecLabels.name(format.sampleMimeType, format.codecs)} ${if (type == C.TRACK_TYPE_VIDEO) "video" else "audio"} could not be decoded on this device.")
         } else {
             notice("Unable to play this media (${error.errorCodeName}). Check file access, network availability or DRM requirements.")
+        }
+        val local = player.currentMediaItem?.localConfiguration?.uri?.scheme in setOf("content", "file")
+        val skippable = decoderFailure || error.errorCode in setOf(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+        // Do not loop forever through a broken list, interrupt paused playback, or skip network/DRM failures.
+        if (skipUnreadable() && local && skippable && format?.drmInitData == null && player.playWhenReady &&
+            player.repeatMode == Player.REPEAT_MODE_OFF && player.hasNextMediaItem()) {
+            val version = generation; val index = player.currentMediaItemIndex
+            handler.post {
+                if (version != generation || player.currentMediaItemIndex != index || !player.playWhenReady ||
+                    player.playerError == null || !player.hasNextMediaItem()) return@post
+                notice("Skipping unreadable local file; continuing the queue.")
+                player.seekToNextMediaItem(); player.prepare(); player.play()
+            }
         }
     }
     fun release() { generation++; handler.removeCallbacksAndMessages(null); player.removeListener(this) }

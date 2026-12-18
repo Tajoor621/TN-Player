@@ -22,36 +22,47 @@ class SubtitleTimingRenderer private constructor(private val engine: TextRendere
     private val delayMs: AtomicLong, private val timeline: AtomicReference<Timeline>) : Renderer by engine {
     private var periodId: MediaPeriodId? = null
     private var streamOffsetUs = 0L
+    private var finalStream = false
+    private var finalBoundUs = C.TIME_UNSET
     constructor(output: TextOutput, looper: Looper, delayMs: AtomicLong, timeline: AtomicReference<Timeline>) : this(CueHistory(output, looper), delayMs, timeline)
     private constructor(output: CueHistory, delayMs: AtomicLong, timeline: AtomicReference<Timeline>) : this(TextRenderer(output, null), output, delayMs, timeline)
     override fun enable(configuration: RendererConfiguration, formats: Array<Format>, stream: SampleStream,
         positionUs: Long, joining: Boolean, mayRenderStartOfStream: Boolean, startPositionUs: Long,
         offsetUs: Long, mediaPeriodId: MediaPeriodId) {
-        periodId = mediaPeriodId; streamOffsetUs = offsetUs; output.reset()
+        periodId = mediaPeriodId; streamOffsetUs = offsetUs; finalStream = false; finalBoundUs = C.TIME_UNSET; output.reset()
         engine.enable(configuration, formats, stream, positionUs, joining, mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId)
     }
     override fun replaceStream(formats: Array<Format>, stream: SampleStream, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaPeriodId) {
-        periodId = mediaPeriodId; streamOffsetUs = offsetUs; output.reset(); engine.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId)
+        periodId = mediaPeriodId; streamOffsetUs = offsetUs; finalStream = false; finalBoundUs = C.TIME_UNSET; output.reset(); engine.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId)
     }
     override fun setCurrentStreamFinal() {
         engine.setCurrentStreamFinal()
+        finalStream = true
+        refreshFinalBound()
+    }
+    private fun refreshFinalBound() {
         // Media3 normally forwards this bound only to instanceof TextRenderer.
-        // Preserve it through delegation so an overlong subtitle cannot extend A/V playback.
+        // The service timeline is delivered on another thread and may arrive after stream finalization.
+        // Retry until the primary media's period duration is known, without changing audio/video clocks.
+        if (!finalStream || !engine.isCurrentStreamFinal()) return
         val id = periodId ?: return
         if (id.isAd) return
         val current = timeline.get(); val index = current.getIndexOfPeriod(id.periodUid)
         if (index < 0) return
         val duration = current.getPeriod(index, Timeline.Period()).durationUs
-        if (duration != C.TIME_UNSET && duration >= 0 && streamOffsetUs <= Long.MAX_VALUE - duration)
-            engine.setFinalStreamEndPositionUs(streamOffsetUs + duration)
+        if (duration != C.TIME_UNSET && duration >= 0 && streamOffsetUs <= Long.MAX_VALUE - duration) {
+            val bound = streamOffsetUs + duration
+            if (bound != finalBoundUs) { engine.setFinalStreamEndPositionUs(bound); finalBoundUs = bound }
+        }
     }
-    override fun resetPosition(positionUs: Long) { output.reset(); engine.resetPosition(positionUs) }
+    override fun resetPosition(positionUs: Long) { finalStream = false; finalBoundUs = C.TIME_UNSET; output.reset(); engine.resetPosition(positionUs) }
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        refreshFinalBound()
         val offset = delayMs.get() * 1000
         engine.render(positionUs + (-offset).coerceAtLeast(0), elapsedRealtimeUs)
         output.emit(positionUs - streamOffsetUs - offset, offset)
     }
-    override fun disable() { engine.disable(); output.reset() }
+    override fun disable() { finalStream = false; finalBoundUs = C.TIME_UNSET; engine.disable(); output.reset() }
 }
 
 internal class CueHistory(private val downstream: TextOutput, looper: Looper) : TextOutput {

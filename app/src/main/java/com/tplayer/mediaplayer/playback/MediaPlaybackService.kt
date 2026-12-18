@@ -130,7 +130,7 @@ class MediaPlaybackService : MediaSessionService() {
         player.addAnalyticsListener(diagnostics)
         player.addAnalyticsListener(performance)
         power = PlaybackPowerController(player, tuning, performance, preloader).also { player.addListener(it) }
-        recovery = PlaybackRecovery(player, selector, renderers, diagnostics, tunnelingRequested = { tuning.tunnel }) { message ->
+        recovery = PlaybackRecovery(player, selector, renderers, diagnostics, tunnelingRequested = { tuning.tunnel }, skipUnreadable = { Settings(this).skipUnreadable && benchmark?.active != true }) { message ->
             android.widget.Toast.makeText(applicationContext, message, android.widget.Toast.LENGTH_LONG).show()
         }.also { player.addListener(it) }
         benchmark = PlaybackBenchmarkBridge(this, player, selector, renderers, performance, power!!, recovery!!, tuning)

@@ -1,6 +1,6 @@
 """Create a self-contained Pages artifact using the APK from this exact build."""
 from pathlib import Path
-import hashlib,json,os,shutil
+import hashlib,json,os,re,shutil
 root=Path(__file__).resolve().parents[1]
 out=root/'_site'
 if out.exists():shutil.rmtree(out)
@@ -11,16 +11,22 @@ shutil.copytree(root/'assets',out/'assets')
 (out/'validation').mkdir()
 shutil.copytree(root/'validation'/'reference-ui', out/'validation'/'reference-ui')
 html=(out/'index.html').read_text()
+previous=json.loads((root/'build-info.json').read_text())['version']
+match=re.search(r'versionName\s*=\s*"([0-9][0-9A-Za-z.-]*)"', (root/'app/build.gradle.kts').read_text())
+if not match:raise SystemExit('Unable to determine built application version')
+version=match.group(1)
+html=html.replace('TN-Player-'+previous+'-debug.apk','TN-Player-'+version+'-debug.apk')
+html=html.replace('Version '+previous, 'Version '+version).replace('"softwareVersion": "'+previous+'"','"softwareVersion": "'+version+'"')
 credit='<p class="status">This software uses <a href="https://ffmpeg.org/">FFmpeg</a> under LGPL 2.1 or later, with Media3, libvpx and libgav1 decoder extensions. <a href="downloads/TN-Player-native-sources.tar.xz">Download corresponding native sources and relink materials</a>. See the <a href="https://github.com/Tajoor621/TN-Player/blob/main/docs/FORMATS.md">format and decoding-path matrix</a>.</p>'
 if 'TN-Player-native-sources.tar.xz' not in html:html=html.replace('</main>',credit+'\n</main>')
 (out/'index.html').write_text(html)
 apk=root/'app/build/outputs/apk/debug/app-debug.apk'
 if not apk.is_file():raise SystemExit('Build the debug APK before packaging Pages')
-name='TN-Player-1.0.0-debug.apk'
+name='TN-Player-'+version+'-debug.apk'
 shutil.copyfile(apk,out/'downloads'/name)
 sha=hashlib.sha256(apk.read_bytes()).hexdigest()
 (out/'downloads/SHA256SUMS.txt').write_text(f'{sha}  {name}\n')
-(out/'build-info.json').write_text(json.dumps({'app':'TN-Player','version':'1.0.0','commit':os.environ.get('GITHUB_SHA','local'),'apk_sha256':sha,'apk_bytes':apk.stat().st_size},indent=2)+'\n')
+(out/'build-info.json').write_text(json.dumps({'app':'TN-Player','version':version,'commit':os.environ.get('GITHUB_SHA','local'),'apk_sha256':sha,'apk_bytes':apk.stat().st_size},indent=2)+'\n')
 sources=root/'.native/dist/TN-Player-native-sources.tar.xz'
 if not sources.is_file():raise SystemExit('Corresponding native sources must accompany APK publication')
 shutil.copyfile(sources,out/'downloads'/sources.name)

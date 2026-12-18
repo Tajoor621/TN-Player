@@ -108,8 +108,14 @@ for name, page in (("index.html", index), ("player.html", player)):
 check("Noor E Sahar" in index.text, "index should carry the Noor E Sahar identity")
 check("never uploaded" in player.text, "player must say files are never uploaded")
 check("does not host a catalog" in index.text, "index must say there is no catalog")
-check("downloads/TN-Player-1.0.0-debug.apk" in index.text, "index must link the testing APK")
-check("TN-Player-native-sources.tar.xz" not in index.text, "index must leave room for the publication credit")
+info = json.loads((ROOT / "build-info.json").read_text(encoding="utf-8"))
+version = info["version"]
+apk_name = f"TN-Player-{version}-debug.apk"
+check("downloads/" + apk_name in index.text, "index must link the published testing APK")
+if info.get("native_sources"):
+    check(info["native_sources"] in index.text, "index must credit corresponding native sources")
+    sources = ROOT / "downloads" / info["native_sources"]
+    check(sources.is_file() and hashlib.sha256(sources.read_bytes()).hexdigest() == info["native_sources_sha256"], "native source archive checksum")
 check("</main>" in index.text, "index must keep the publication insertion point")
 check("Universal Media Player" not in index.text and "Universal Media Player" not in player.text, "site must not claim a universal player")
 for element_id in ("media-file", "media", "status", "install", "queue", "rate", "repeat", "sleep", "pip", "subtitle-file"):
@@ -132,7 +138,7 @@ check(any(icon["purpose"] == "any" and png_size(local_path(icon["src"]))[0] >= 5
 
 data = json.loads(re.search(r'<script type="application/ld\+json">\s*(\{.*?\})\s*</script>', index.text, re.S).group(1))
 check(data["name"] == "TN-Player" and data["alternateName"] == "Noor E Sahar", "structured data identity")
-check("TN-Player-1.0.0-debug.apk" in data["downloadUrl"], "structured data download")
+check(apk_name in data["downloadUrl"], "structured data download")
 check("cloud library" in data["description"], "structured data stays honest about no cloud library")
 
 shell = re.search(r"const shell = \[(.*?)\]", (ROOT / "sw.js").read_text(encoding="utf-8"), re.S).group(1)
@@ -152,7 +158,7 @@ check("https://tajoor621.github.io/TN-Player/" in readme, "README should link th
 check("Player9923" not in readme, "README still has the informal repository name")
 check("site.css" in (ROOT / "scripts" / "package-pages.py").read_text(encoding="utf-8"), "Pages package must include site.css")
 
-apk = ROOT / "downloads" / "TN-Player-1.0.0-debug.apk"
+apk = ROOT / "downloads" / apk_name
 digest = hashlib.sha256(apk.read_bytes()).hexdigest()
 sums = (ROOT / "downloads" / "SHA256SUMS.txt").read_text(encoding="utf-8")
 info = json.loads((ROOT / "build-info.json").read_text(encoding="utf-8"))

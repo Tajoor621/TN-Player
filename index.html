@@ -161,7 +161,7 @@
 <h2>Honest limits</h2>
 <ul>
 <li>No streaming catalog, cast, cloud sync, DRM storefront, or encrypted vault.</li>
-<li>The published APK predates the software decoders now in source: FFmpeg AC3, EAC3, DTS, and TrueHD, plus libgav1 AV1 and libvpx VP9. Those paths are not in the file you download today.</li>
+<li>The source includes FFmpeg audio and libgav1/libvpx video decoder fallbacks. Check the build manifest for the exact published revision; an older testing APK may not include the latest changes.</li>
 <li>Codec support still depends on the device. The app does not claim to play every format.</li>
 <li>Read the <a href="https://github.com/Tajoor621/TN-Player/blob/main/FEATURE_STATUS.md">feature status</a>, <a href="https://github.com/Tajoor621/TN-Player/blob/main/docs/FORMATS.md">format matrix</a>, <a href="https://github.com/Tajoor621/TN-Player/blob/main/VALIDATION.md">validation notes</a>, and <a href="https://github.com/Tajoor621/TN-Player/blob/main/AUDIT.md">audit</a>.</li>
 </ul>
@@ -197,7 +197,7 @@
 </details>
 <details>
 <summary>Where is the source?</summary>
-<p>The repository is <a href="https://github.com/Tajoor621/TN-Player">github.com/Tajoor621/TN-Player</a>. Build instructions are in the README. Publishing a new APK is manually gated while feature work is still open.</p>
+<p>The repository is <a href="https://github.com/Tajoor621/TN-Player">github.com/Tajoor621/TN-Player</a>. Build instructions are in the README. New Android builds are published only after the exact revision passes the required build and device checks. See <a href="https://github.com/Tajoor621/TN-Player/actions">GitHub Actions</a> for progress.</p>
 </details>
 </div>
 </section>
@@ -208,7 +208,7 @@
 </div>
 <a class="button" href="assets/tn-player-icon.png" download="TN-Player-logo.png">Download the icon <span aria-hidden="true">↓</span></a>
 </section>
-<p class="status"><strong>Development preview.</strong> This page distributes an Android testing build. It is not a production release. Signing may differ from a build you already installed. One Android feature prompt is still open before the deferred APK publication. This site update does not replace that build.</p>
+<p class="status"><strong>Development preview.</strong> This page distributes an Android testing build. It is not a production release. Signing may differ from a build you already installed. The published version and commit are shown above. A source update does not replace the installed app until a new verified APK is published and installed.</p>
 </main>
 <footer>
 <p>TN-Player · Noor E Sahar</p>

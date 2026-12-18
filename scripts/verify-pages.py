@@ -11,7 +11,7 @@ for attempt in range(30):
         if info['commit']!=expected:
             raise ValueError('Public site still serves another commit')
         sha=hashlib.sha256();size=0
-        with urllib.request.urlopen(base+'downloads/TN-Player-1.0.0-debug.apk?'+query,timeout=60) as response:
+        with urllib.request.urlopen(base+'downloads/TN-Player-'+info['version']+'-debug.apk?'+query,timeout=60) as response:
             while chunk:=response.read(1024*1024):
                 sha.update(chunk);size+=len(chunk)
         if sha.hexdigest()!=info['apk_sha256'] or size!=info['apk_bytes']:

@@ -44,10 +44,14 @@ class Settings(context: Context) {
         set(value) { prefs.edit().putString("tree", value).apply() }
     var gestureVolumeRight: Boolean
         get() = prefs.getBoolean("gestureVolumeRight", false)
-        set(value) { prefs.edit().putBoolean("gestureVolumeRight", value).apply() }
+        set(value) { prefs.edit().putBoolean("gestureVolumeRight", value)
+            .putString("gesture_${GestureSlot.VERTICAL_LEFT.name}", if (value) GestureAction.BRIGHTNESS.name else GestureAction.VOLUME.name)
+            .putString("gesture_${GestureSlot.VERTICAL_RIGHT.name}", if (value) GestureAction.VOLUME.name else GestureAction.BRIGHTNESS.name).apply() }
     var doubleTapPlayPause: Boolean
         get() = prefs.getBoolean("doubleTapPlayPause", false)
-        set(value) { prefs.edit().putBoolean("doubleTapPlayPause", value).apply() }
+        set(value) { prefs.edit().putBoolean("doubleTapPlayPause", value)
+            .putString("gesture_${GestureSlot.DOUBLE_LEFT.name}", if (value) GestureAction.PLAY_PAUSE.name else GestureAction.SEEK_BACK.name)
+            .putString("gesture_${GestureSlot.DOUBLE_RIGHT.name}", if (value) GestureAction.PLAY_PAUSE.name else GestureAction.SEEK_FORWARD.name).apply() }
     var showPlayerClock: Boolean
         get() = prefs.getBoolean("showPlayerClock", false)
         set(value) { prefs.edit().putBoolean("showPlayerClock", value).apply() }
@@ -114,6 +118,9 @@ class Settings(context: Context) {
             .putBoolean("fieldDate", value.date).putBoolean("fieldPlayed", value.played)
             .putBoolean("fieldFrameRate", value.frameRate).putBoolean("fieldType", value.type)
             .putInt("minimumSeconds", value.minimumSeconds.coerceIn(0, 3600)).apply() }
+    var skipUnreadable: Boolean
+        get() = prefs.getBoolean("skipUnreadable", true)
+        set(value) { prefs.edit().putBoolean("skipUnreadable", value).apply() }
     var backgroundPlayback: Boolean
         get() = prefs.getBoolean("backgroundPlayback", true)
         set(value) { prefs.edit().putBoolean("backgroundPlayback", value).apply() }
@@ -155,7 +162,7 @@ class Settings(context: Context) {
         "fieldDate" to libraryDisplay.date, "fieldPlayed" to libraryDisplay.played,
         "fieldFrameRate" to libraryDisplay.frameRate, "fieldType" to libraryDisplay.type,
         "minimumSeconds" to libraryDisplay.minimumSeconds,
-        "controlTimeoutMs" to controlTimeoutMs, "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
+        "skipUnreadable" to skipUnreadable, "controlTimeoutMs" to controlTimeoutMs, "backgroundPlayback" to backgroundPlayback, "videoDisplay" to videoDisplay, "showPlayerShortcuts" to showPlayerShortcuts,
         "mirror" to mirror, "verticalFlip" to verticalFlip, "playerNight" to playerNight, "playerOrientation" to playerOrientation,
         "playerShortcuts" to playerShortcuts.joinToString(",") { it.name }) + GestureSlot.values().associate { "gesture_${it.name}" to gestureAction(it).name }
     fun restoreValues(values: Map<String, Any>) {

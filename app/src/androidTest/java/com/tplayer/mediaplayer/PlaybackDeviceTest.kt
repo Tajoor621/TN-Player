@@ -132,9 +132,28 @@ class PlaybackDeviceTest {
                 DevicePlayback.main { controller.mediaItemCount == 3 && controller.currentMediaItemIndex == 1 && controller.isPlaying }
             }
             DevicePlayback.main { controller.pause(); controller.repeatMode = Player.REPEAT_MODE_OFF; controller.shuffleModeEnabled = false }
-            DevicePlayback.main { controller.seekToPrevious() }
+            DevicePlayback.await("Foreground previous control never enabled") {
+                var enabled = false
+                scenario.onActivity { enabled = it.findViewById<View>(android.R.id.content).findViewWithTag<View>("queue-prev").isEnabled }
+                enabled
+            }
+            scenario.onActivity { activity ->
+                DevicePlayback.descendants(activity.findViewById<View>(android.R.id.content)).filterIsInstance<androidx.media3.ui.PlayerView>().first().showController()
+                val previous = activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("queue-prev")
+                assertTrue("Previous file control disabled", previous.isEnabled)
+                assertTrue(previous.performClick())
+            }
             DevicePlayback.await("Previous did not select the previous file") { DevicePlayback.main { controller.currentMediaItemIndex == 0 } }
-            DevicePlayback.main { controller.seekToNext() }
+            DevicePlayback.await("Foreground next control never enabled") {
+                var enabled = false
+                scenario.onActivity { enabled = it.findViewById<View>(android.R.id.content).findViewWithTag<View>("queue-next").isEnabled }
+                enabled
+            }
+            scenario.onActivity { activity ->
+                val next = activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("queue-next")
+                assertTrue("Next file control disabled", next.isEnabled)
+                assertTrue(next.performClick())
+            }
             DevicePlayback.await("Next did not select the next file") { DevicePlayback.main { controller.currentMediaItemIndex == 1 } }
             scenario.close()
             DevicePlayback.context.sendBroadcast(Intent(DevicePlayback.context, com.tplayer.mediaplayer.widget.PlaybackActionReceiver::class.java).setAction("com.tplayer.NEXT"))

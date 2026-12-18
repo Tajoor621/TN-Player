@@ -60,9 +60,9 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
         return Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + view.width, a[1] - b[1] + view.height).contains(x.toInt(), y.toInt())
     }
     private fun interactive(view: View, x: Float, y: Float): Boolean {
-        if (view.visibility != View.VISIBLE || !hit(view, x, y)) return false
+        if (view.visibility != View.VISIBLE || view.alpha <= 0f || !hit(view, x, y)) return false
         if (view is ViewGroup) for (i in view.childCount - 1 downTo 0) if (interactive(view.getChildAt(i), x, y)) return true
-        return view !== root && view !== this.view && (view.isClickable || view.isLongClickable || view is androidx.media3.ui.TimeBar)
+        return view !== root && view !== this.view && view.isEnabled && (view.isClickable || view.isLongClickable || view is androidx.media3.ui.TimeBar)
     }
     private fun safe(x: Float, y: Float): Boolean {
         val insets = ViewCompat.getRootWindowInsets(root)
@@ -88,7 +88,7 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     }
     fun cancel() {
         handler.removeCallbacks(hold); handler.removeCallbacks(single); handler.removeCallbacks(hide)
-        restoreHeld(); captured = false; ignored = false; lastTapAt = -1; multiAt = -1
+        restoreHeld(); captured = false; ignored = false; moved = false; lastTapAt = -1; multiAt = -1
         root.parent?.requestDisallowInterceptTouchEvent(false); overlay.visibility = View.GONE
     }
     private fun touch(event: MotionEvent): Boolean {
@@ -212,9 +212,13 @@ class PlayerGestures(private val activity: Activity, private val root: PlayerGes
     }
     private fun perform(action: GestureAction, direction: Int) {
         if (locked() || !enabled()) return
+        if (action == GestureAction.CONTROLS) {
+            if (view.isControllerFullyVisible) view.hideController() else view.showController()
+            return
+        }
         val p = player() ?: return
         when (action) {
-            GestureAction.CONTROLS -> if (view.isControllerFullyVisible) view.hideController() else view.showController()
+            GestureAction.CONTROLS -> Unit
             GestureAction.PLAY_PAUSE -> { if (p.playWhenReady) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }; say(if (p.playWhenReady) "Play" else "Pause") }
             GestureAction.SEEK, GestureAction.SEEK_BACK, GestureAction.SEEK_FORWARD -> if (p.isCurrentMediaItemSeekable) {
                 val sign = if (action == GestureAction.SEEK_BACK) -1 else if (action == GestureAction.SEEK_FORWARD) 1 else direction

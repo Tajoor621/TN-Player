@@ -57,14 +57,26 @@ object PlaybackPolicy {
         return QueueWindow(ordered.subList(first, end).map { if (it.uri == selected.uri) selected else it }, at - first)
     }
 
-    fun isPlayableFile(title: String, mime: String): Boolean {
-        val type = mime.lowercase(java.util.Locale.ROOT)
-        if (type.startsWith("audio/") || type.startsWith("video/")) return true
-        if (type == "vnd.android.document/directory") return false
-        return title.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in setOf(
-            "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpeg", "mpg", "ts", "m2ts", "3gp", "flv", "wmv",
-            "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "amr", "ac3", "eac3", "dts", "wma", "aiff")
+    // Classification is for discovery/queueing, not a guarantee that a device can decode the file.
+    enum class MediaKind { AUDIO, VIDEO }
+    private val audioExtensions = setOf("mp3", "m4a", "m4b", "m4p", "aac", "adts", "flac", "wav", "wave", "ogg", "oga",
+        "opus", "spx", "amr", "awb", "ac3", "eac3", "ec3", "ac4", "dts", "dtshd", "truehd", "thd", "wma", "aiff", "aif",
+        "aifc", "alac", "ape", "mp2", "mpa", "mka", "au", "snd", "caf", "wv", "tta", "tak", "mpc", "ra", "mid", "midi", "mod", "s3m", "xm", "it")
+    private val videoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "mpeg", "mpg", "mpe", "ts", "mts", "m2ts", "m2v",
+        "3gp", "3g2", "flv", "f4v", "wmv", "asf", "ogv", "vob", "rm", "rmvb", "divx", "mxf", "hevc", "h264", "h265")
+    fun mediaKind(title: String, mime: String): MediaKind? {
+        val type = mime.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+        if (type == "vnd.android.document/directory") return null
+        if (type.startsWith("audio/")) return MediaKind.AUDIO
+        if (type.startsWith("video/")) return MediaKind.VIDEO
+        val extension = title.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        return when {
+            extension in audioExtensions || type in setOf("application/ogg", "application/x-flac") -> MediaKind.AUDIO
+            extension in videoExtensions -> MediaKind.VIDEO
+            else -> null
+        }
     }
+    fun isPlayableFile(title: String, mime: String): Boolean = mediaKind(title, mime) != null
     fun resumePosition(position: Long, duration: Long): Long = when {
         position < 0 -> 0
         duration > 0 && position >= duration - 3000 -> 0

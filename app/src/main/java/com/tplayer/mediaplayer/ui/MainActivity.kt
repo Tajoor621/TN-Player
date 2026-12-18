@@ -48,7 +48,7 @@ class BrowserState : ViewModel() {
 class MainActivity : AppCompatActivity() {
     private val settings by lazy { Settings(this) }
     private val mediaHandler = Handler(Looper.getMainLooper())
-    private val refreshLibrary = Runnable { if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && screen in setOf(Screen.VIDEOS, Screen.MUSIC)) renderScreen() }
+    private val refreshLibrary = Runnable { if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && isIndexedScreen()) renderScreen() }
     private var observingMedia = false
     private val mediaObserver = object : android.database.ContentObserver(mediaHandler) {
         override fun onChange(selfChange: Boolean) {
@@ -121,26 +121,45 @@ class MainActivity : AppCompatActivity() {
         get() = browser.clipboard
         set(value) { browser.clipboard = value }
     private var activePlaylist: Long? = null
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { showTab(tab) }
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { renderScreen() }
+    private fun isIndexedScreen() = screen in setOf(Screen.VIDEOS, Screen.MUSIC, Screen.ALL_MEDIA)
+    private fun libraryPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    private fun hasPermission(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    private fun requestLibraryAccess() { permissions.launch(libraryPermissions()) }
+    private fun appPermissionSettings() {
+        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         Toast.makeText(this, if (it) "Notifications enabled" else "Notification access was not granted", Toast.LENGTH_SHORT).show()
     }
-    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
-            com.tplayer.mediaplayer.playback.PlaybackWorkGate.opening()
-            launchUi {
-                withContext(Dispatchers.IO) { retain(it, false) }
-                val name = withContext(Dispatchers.IO) {
-                    contentResolver.query(it, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    } ?: "Media"
+    private val openFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) launchUi {
+            val items = withContext(Dispatchers.IO) {
+                uris.take(1000).distinct().map { uri ->
+                    ensureActive()
+                    retain(uri, false)
+                    val name = try {
+                        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    } catch (e: SecurityException) { null }
+                    LibraryItem(uri.toString(), name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Media",
+                        mimeType = try { contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" })
                 }
-                play(LibraryItem(it.toString(), name), fromList = false)
             }
+            if (items.isNotEmpty()) {
+                val media = items.filter { PlaybackPolicy.isPlayableFile(it.title, it.mimeType) }.ifEmpty { items.take(1) }
+                openQueue(media.first(), media)
+            }
+            if (uris.size > 1000) Toast.makeText(this@MainActivity, "Only the first 1,000 selected files can be queued.", Toast.LENGTH_LONG).show()
         }
     }
     private val openTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { retain(it, true); settings.tree = it.toString(); folder = DocumentFile.fromTreeUri(applicationContext, it); parents.clear(); if (screen == Screen.FILES) showFiles() else selectTab(3) }
+        uri?.let { retain(it, true); settings.tree = it.toString(); folder = DocumentFile.fromTreeUri(applicationContext, it); parents.clear(); if (tab == 3) showTab(3) else selectTab(3) }
     }
     private fun retain(uri: Uri, write: Boolean) {
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or if (write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0) }
@@ -170,7 +189,7 @@ class MainActivity : AppCompatActivity() {
         if (folder == null) folder = settings.tree?.let { DocumentFile.fromTreeUri(applicationContext, Uri.parse(it)) }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = MaterialToolbar(this).apply {
-            title = "TN-Player"; subtitle = getString(R.string.tagline)
+            title = "TN-Player"; subtitle = "${getString(R.string.tagline)} · v${com.tplayer.mediaplayer.BuildConfig.VERSION_NAME}"
             val brandBitmap = android.graphics.BitmapFactory.decodeResource(resources, R.drawable.tn_logo,
                 android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 })
             logo = android.graphics.drawable.BitmapDrawable(resources,
@@ -260,6 +279,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     screen == Screen.SETTINGS && browser.settingsDetails -> { browser.settingsDetails = false; showSettings() }
                     screen == Screen.FILES && parents.isNotEmpty() -> { folder = parents.removeAt(parents.lastIndex); showFiles() }
+                    screen == Screen.FILES && folder != null -> { folder = null; browser.searches[screen] = ""; showFiles() }
                     screen.tab == 0 -> showTab(tab)
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
                 }
@@ -303,14 +323,15 @@ class MainActivity : AppCompatActivity() {
         val changed = permissionState != lastPermissionState
         lastPermissionState = permissionState
         // Preserve folders, search results and scroll position on return from the player.
-        val partialVideos = Build.VERSION.SDK_INT >= 34 && screen == Screen.VIDEOS &&
+        val partialVideos = Build.VERSION.SDK_INT >= 34 && screen in setOf(Screen.VIDEOS, Screen.ALL_MEDIA) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-        if (!::adapter.isInitialized || changed || partialVideos || screen !in setOf(Screen.VIDEOS, Screen.MUSIC, Screen.FILES) ||
-            (libraryDirty && screen in setOf(Screen.VIDEOS, Screen.MUSIC))) renderScreen()
+        if (!::adapter.isInitialized || changed || partialVideos || (!isIndexedScreen() && screen != Screen.FILES) ||
+            (libraryDirty && isIndexedScreen())) renderScreen()
     }
     private fun renderScreen() {
         when (screen) {
+            Screen.ALL_MEDIA -> showMedia(null)
             Screen.FAVORITES -> showFavorites()
             Screen.HISTORY -> showHistory()
             Screen.DOWNLOADS -> showDownloads()
@@ -333,7 +354,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(status)
         val search = EditText(this).apply { hint = "Search this list"; contentDescription = "Search this list"; setSingleLine(); minHeight = dp(48); setText(browser.searches[screen].orEmpty()) }
         content.addView(search)
-        val selectableScreen = screen in setOf(Screen.VIDEOS, Screen.MUSIC, Screen.FILES)
+        val selectableScreen = isIndexedScreen() || screen == Screen.FILES
         if (selectableScreen) {
             val selectionBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val selectionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -358,20 +379,20 @@ class MainActivity : AppCompatActivity() {
                 browser.mediaFolders[screen == Screen.VIDEOS] = item.indexedFolder
                 browser.searches[screen] = ""; showMedia(screen == Screen.VIDEOS)
             } else if (screen == Screen.FILES && item.detail == "Folder") {
-                documents[item.uri]?.let { child -> folder?.let { parents += it }; folder = child; showFiles() }
+                documents[item.uri]?.let { child -> folder?.let { parents += it }; folder = child; browser.searches[screen] = ""; showFiles() }
             } else if (screen == Screen.DOWNLOADS) downloadOptions(item)
             else if (screen == Screen.FILES && !PlaybackPolicy.isPlayableFile(item.title, item.mimeType)) fileOptions(item) else play(item)
         }, { item ->
             if (item.indexedFolder != null) info(item.title, item.detail)
-            else if (screen == Screen.FILES) fileOptions(item) else if (screen == Screen.DOWNLOADS) downloadOptions(item) else mediaOptions(item)
-        }, grid = screen in setOf(Screen.VIDEOS, Screen.MUSIC) && settings.libraryDisplay.grid, selection = if (selectableScreen) browser.selection else null, selected = { updateSelection() })
+            else if (screen == Screen.FILES) { if (folder == null) info(item.title, "Storage location · tap to open.") else fileOptions(item) } else if (screen == Screen.DOWNLOADS) downloadOptions(item) else mediaOptions(item)
+        }, grid = isIndexedScreen() && settings.libraryDisplay.grid, selection = if (selectableScreen) browser.selection else null, selected = { updateSelection() })
         val list = RecyclerView(this).apply {
-            layoutManager = if (screen in setOf(Screen.VIDEOS, Screen.MUSIC) && settings.libraryDisplay.grid)
+            layoutManager = if (isIndexedScreen() && settings.libraryDisplay.grid)
                 GridLayoutManager(this@MainActivity, maxOf(2, resources.configuration.screenWidthDp / 180)) else LinearLayoutManager(this@MainActivity)
             adapter = this@MainActivity.adapter
         }
         content.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (screen !in setOf(Screen.VIDEOS, Screen.MUSIC)) adapter.filter(browser.searches[screen].orEmpty()); updateSelection()
+        if (!isIndexedScreen()) adapter.filter(browser.searches[screen].orEmpty()); updateSelection()
         search.doAfterTextChanged { value ->
             val query = value?.toString().orEmpty()
             browser.searches[screen] = query
@@ -386,23 +407,26 @@ class MainActivity : AppCompatActivity() {
         tab = value; screen = Screen.forTab(value); activePlaylist = null
         when (value) { 1, 2 -> showMedia(value == 1); 3 -> showFiles(); 4 -> showStreams(); 5 -> showSettings() }
     }
-    private fun showMedia(video: Boolean) {
+    private fun showAllMedia() { screen = Screen.ALL_MEDIA; browser.selection.clear(); showMedia(null) }
+    private fun showMedia(video: Boolean?) {
         libraryDirty = false
-        val display = settings.libraryDisplay
-        val current = browser.mediaFolders[video]
-        val actions = setup(current?.name ?: if (display.mode == MediaViewMode.FILES) (if (video) "Videos" else "Music") else "Folders")
+        val display = if (video == null) settings.libraryDisplay.copy(mode = MediaViewMode.FILES, minimumSeconds = 0) else settings.libraryDisplay
+        val current = video?.let { browser.mediaFolders[it] }
+        val label = when (video) { true -> "video"; false -> "audio"; null -> "audio or video" }
+        val actions = setup(current?.name ?: if (video == null) "All local media" else if (display.mode == MediaViewMode.FILES) (if (video) "Videos" else "Music") else if (video) "Video folders" else "Music folders")
+        if (video != null) actions.addView(button("All media") { showAllMedia() }, 0)
         actions.addView(button("View & layout") {
             libraryViewDialog(settings.libraryDisplay, settings.hidden) { value, hidden ->
                 if (value.mode != settings.libraryDisplay.mode) browser.mediaFolders.clear()
                 settings.libraryDisplay = value; settings.hidden = hidden; showMedia(video)
             }
         })
-        if (current != null) actions.addView(button("Up") {
+        if (current != null && video != null) actions.addView(button("Up") {
             browser.mediaFolders[video] = if (display.mode == MediaViewMode.ALL_FOLDERS) current.parent() else null
             browser.searches[screen] = ""; showMedia(video)
         })
         actions.addView(button("Choose folder") { openTree.launch(null) })
-        actions.addView(button("Open file") { openFile.launch(arrayOf("video/*", "audio/*")) })
+        actions.addView(button("Open files") { openFiles.launch(arrayOf("*/*")) })
         actions.addView(button("Refresh") { showMedia(video) })
         actions.addView(button("Resume last") { startActivity(Intent(this, PlayerActivity::class.java).putExtra("resume", true)) })
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -424,16 +448,20 @@ class MainActivity : AppCompatActivity() {
             })
         }
         content.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(quick) }, 2)
-        val required = if (Build.VERSION.SDK_INT >= 33) {
-            if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_AUDIO
-        } else Manifest.permission.READ_EXTERNAL_STORAGE
-        val hasFull = ContextCompat.checkSelfPermission(this, required) == PackageManager.PERMISSION_GRANTED
-        val hasPartial = video && Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-        val access = button(if (hasFull) "Library access" else "Grant access") {
-            permissions.launch(if (video && Build.VERSION.SDK_INT >= 34) arrayOf(required, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else arrayOf(required))
+        val hasVideo = if (Build.VERSION.SDK_INT >= 33) hasPermission(Manifest.permission.READ_MEDIA_VIDEO) else hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val hasAudio = if (Build.VERSION.SDK_INT >= 33) hasPermission(Manifest.permission.READ_MEDIA_AUDIO) else hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val selectedVideo = Build.VERSION.SDK_INT >= 34 && hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val hasFull = when (video) { true -> hasVideo; false -> hasAudio; null -> hasVideo && hasAudio }
+        val hasPartial = when (video) { true -> selectedVideo; false -> false; null -> hasVideo || selectedVideo || hasAudio }
+        val access = button(if (hasAudio && hasVideo) "Library access" else "Allow music & video") { requestLibraryAccess() }
+        actions.addView(access, if (hasFull && hasAudio && hasVideo) actions.childCount else 0)
+        if (!hasFull || !hasAudio || !hasVideo) {
+            actions.addView(button("Android settings") { appPermissionSettings() }, 1)
         }
-        actions.addView(access, if (hasFull) actions.childCount else 0)
-        if (!hasFull && !hasPartial) { status.text = "Grant library access to see media folders and file counts, or open an individual file. Files → Choose folder also supports SD/USB and document providers."; return }
+        if (!hasFull && !hasPartial) {
+            status.text = "Allow music & video in Android permissions. Music and audio need their own permission on Android 13+. You can also choose a storage folder or open files of any format."
+            return
+        }
         val loaded = mutableListOf<LibraryItem>()
         var offset = 0
         var exposed = 0
@@ -447,9 +475,9 @@ class MainActivity : AppCompatActivity() {
             indexedQuery = query
             adapter.submit(loaded.take(exposed)); updateSelection()
             more.isEnabled = exposed < total
-            status.text = if (loaded.isEmpty()) "No matching accessible ${if (video) "video" else "audio"} media. Try Refresh, adjust filters or choose a folder." + if (hasPartial && !hasFull) " Only selected videos are accessible." else ""
+            status.text = if (loaded.isEmpty()) "No matching accessible ${label} media. Try Refresh, adjust filters or choose a folder." + if (hasPartial && !hasFull) " Some media permissions are limited." else ""
                 else "${exposed} of ${total} · ${display.sort.label} ${if (display.descending) "↓" else "↑"}" +
-                    (current?.let { "\n${it.displayPath}" } ?: "") + if (hasPartial && !hasFull) " · Selected videos only" else ""
+                    (current?.let { "\n${it.displayPath}" } ?: "") + if (hasPartial && !hasFull) " · Limited access" else ""
         }
         fun load(reset: Boolean) {
             job?.cancel(); more.isEnabled = false
@@ -505,23 +533,47 @@ class MainActivity : AppCompatActivity() {
         emptyList()
     }
     private fun selectTab(value: Int) {
-        findViewById<BottomNavigationView>(navigationId).selectedItemId = value
+        if (tab == value && screen != Screen.forTab(value)) showTab(value)
+        else findViewById<BottomNavigationView>(navigationId).selectedItemId = value
     }
 
     private fun showFiles() {
-        val actions = setup("Files")
+        val actions = setup(if (folder == null) "Storage locations" else "Files")
+        actions.addView(button("Choose folder") { openTree.launch(null) }, 0)
+        actions.addView(button("Open files") { openFiles.launch(arrayOf("*/*")) }, 1)
+        actions.addView(button("All media") { showAllMedia() })
         actions.addView(button("Refresh") { showFiles() })
-        actions.addView(button("Choose folder") { openTree.launch(null) })
-        actions.addView(button("Up") { if (parents.isNotEmpty()) { folder = parents.removeAt(parents.lastIndex); showFiles() } })
-        actions.addView(button("New folder") {
-            input("Folder name") { name -> if (DocumentOperations.validName(name)) runFile { checkNotNull(folder?.createDirectory(name)) { "Cannot create folder." } } else info("Invalid name", "Use a nonempty name without slashes.") }
-        })
+        if (folder != null) {
+            actions.addView(button("Locations") { folder = null; parents.clear(); browser.searches[screen] = ""; showFiles() })
+            actions.addView(button("Up") {
+                folder = if (parents.isNotEmpty()) parents.removeAt(parents.lastIndex) else null
+                browser.searches[screen] = ""; showFiles()
+            })
+            actions.addView(button("New folder") {
+                input("Folder name") { name -> if (DocumentOperations.validName(name)) runFile { checkNotNull(folder?.createDirectory(name)) { "Cannot create folder." } } else info("Invalid name", "Use a nonempty name without slashes.") }
+            })
+        }
         clipboard?.let { clip -> actions.addView(button(if (clip.second) "Move here" else "Paste here") {
             val destination = folder ?: return@button
             transfers.start(clip.first, destination, clip.second)
         }) }
         val target = folder
-        if (target == null) { status.text = "Choose a folder to browse files, including SD/USB storage exposed by Android."; return }
+        if (target == null) {
+            status.text = "Choose folders on internal storage or SD/USB. All file formats are listed in folders you authorize."
+            job = launchUi {
+                val roots = withContext(Dispatchers.IO) {
+                    contentResolver.persistedUriPermissions.filter { it.isReadPermission && it.uri.pathSegments.firstOrNull() == "tree" }
+                        .mapNotNull { grant -> DocumentFile.fromTreeUri(applicationContext, grant.uri)?.let { doc ->
+                            doc.uri.toString() to (doc to (doc.name ?: grant.uri.lastPathSegment ?: "Storage folder"))
+                        } }.distinctBy { it.first }
+                }
+                ensureActive()
+                documents = roots.associate { it.first to it.second.first }
+                adapter.submit(roots.map { LibraryItem(it.first, it.second.second, "Folder", "vnd.android.document/directory") })
+                if (roots.isNotEmpty()) status.text = "${roots.size} authorized storage location(s) · Files of every type"
+            }
+            return
+        }
         job = launchUi {
             try {
                 val recent = localHistory().associateBy { it.uri }
@@ -627,14 +679,17 @@ class MainActivity : AppCompatActivity() {
     private fun play(item: LibraryItem, fromList: Boolean = true) {
         com.tplayer.mediaplayer.playback.PlaybackWorkGate.opening()
         val candidates = if (!fromList) emptyList() else when (screen) {
-            Screen.VIDEOS, Screen.MUSIC -> indexedQueue.takeIf { indexedQuery == browser.searches[screen].orEmpty() }.orEmpty().filter { it.indexedFolder == null }
+            Screen.VIDEOS, Screen.MUSIC, Screen.ALL_MEDIA -> indexedQueue.takeIf { indexedQuery == browser.searches[screen].orEmpty() }.orEmpty().filter { it.indexedFolder == null }
             Screen.FILES -> adapter.selectable().filter { PlaybackPolicy.isPlayableFile(it.title, it.mimeType) }
             Screen.PLAYLIST, Screen.FAVORITES, Screen.HISTORY -> adapter.selectable()
             else -> emptyList()
         }
+        openQueue(item, candidates)
+    }
+    private fun openQueue(item: LibraryItem, candidates: List<LibraryItem>) {
         val queue = PlaybackPolicy.queueWindow(candidates.map { QueueEntry(it.uri, it.title.take(1024), it.mimeType.take(128)) },
             QueueEntry(item.uri, item.title.take(1024), item.mimeType.take(128)))
-        val intent = Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val intent = Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("orderedPlayback", true)
         if (queue.items.size > 1) {
             if (queue.items.size < candidates.size) Toast.makeText(this, "Queued ${queue.items.size} nearby files (Android queue limit).", Toast.LENGTH_SHORT).show()
             intent.putStringArrayListExtra("queue", ArrayList(queue.items.map { it.uri }))
@@ -650,7 +705,7 @@ class MainActivity : AppCompatActivity() {
         launchUi {
             val favorite = dao.isFavorite(item.uri)
             val options = mutableListOf(if (favorite) "Remove favorite" else "Add favorite", "Add to playlist", "Properties")
-            if (screen in setOf(Screen.VIDEOS, Screen.MUSIC)) options += listOf("Select file", "Delete file")
+            if (isIndexedScreen()) options += listOf("Select file", "Delete file")
             if (screen == Screen.STREAMS) options += listOf("Edit stream", "Download HTTPS file", "Remove saved stream")
             if (screen == Screen.PLAYLIST && activePlaylist != null) options += "Remove from playlist"
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(item.title).setItems(options.toTypedArray()) { _, index ->
@@ -778,7 +833,7 @@ class MainActivity : AppCompatActivity() {
                 val uris = items.map { it.uri }; val titles = items.map { it.title.take(1024) }; val mimes = items.map { it.mimeType.take(128) }
                 val error = PlaybackPolicy.queueError(uris, titles, mimes)
                 if (error != null) info("Playlist cannot open", error)
-                else startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putStringArrayListExtra("queue", ArrayList(uris))
+                else startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("orderedPlayback", true).putStringArrayListExtra("queue", ArrayList(uris))
                     .putStringArrayListExtra("titles", ArrayList(titles)).putStringArrayListExtra("mimes", ArrayList(mimes)))
             })
             actions.addView(button("Delete playlist") {

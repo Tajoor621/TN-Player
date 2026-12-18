@@ -125,54 +125,103 @@ class CatalogCollector(private val display: LibraryDisplay, private val current:
 }
 
 class MediaCatalog(private val context: Context) {
-    suspend fun page(video: Boolean, display: LibraryDisplay, folder: IndexedFolder?, query: String,
+    /** null = a single, globally sorted audio + video catalogue. A denied source cannot hide the other. */
+    suspend fun page(video: Boolean?, display: LibraryDisplay, folder: IndexedFolder?, query: String,
         hidden: Boolean, history: List<History>, offset: Int = 0, pageSize: Int = 200): CatalogPage = withContext(Dispatchers.IO) {
         val collector = CatalogCollector(display, folder, query, hidden, offset, pageSize)
-        val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = mutableListOf("_id", "_display_name", "duration", "_size", "mime_type", "date_modified")
-        if (Build.VERSION.SDK_INT >= 29) projection += listOf("relative_path", "volume_name") else projection += "_data"
-        if (video) { projection += listOf("width", "height"); if (Build.VERSION.SDK_INT >= 30) projection += "capture_framerate" }
-        else projection += "album_id"
         val recent = history.associateBy { it.uri }
-        // Limit work to the current folder on modern MediaStore when possible.
-        // The collector still validates volume and path; incompatible providers retry unfiltered.
+        var successes = 0
+        var error: Exception? = null
+        for (kind in if (video == null) listOf(true, false) else listOf(video)) {
+            try {
+                scan(kind, display, folder, recent, collector); successes++
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (video != null) throw e
+                android.util.Log.w("TNPlayerStorage", "One media source unavailable", e)
+                error = e
+            }
+        }
+        if (successes == 0) throw error ?: IllegalStateException("No media source available.")
+        collector.finish()
+    }
+
+    private suspend fun scan(video: Boolean, display: LibraryDisplay, folder: IndexedFolder?, recent: Map<String, History>, collector: CatalogCollector) {
+        val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val files = MediaStore.Files.getContentUri("external")
+        val common = listOf("_id", "_display_name", "_size", "mime_type", "date_modified")
+        val location = if (Build.VERSION.SDK_INT >= 29) listOf("relative_path", "volume_name") else listOf("_data")
+        val basic = common + location
+        val typed = basic + "duration"
+        val rich = typed + (if (video) listOf("width", "height") + (if (Build.VERSION.SDK_INT >= 30) listOf("capture_framerate") else emptyList()) else listOf("album_id"))
         val scoped = Build.VERSION.SDK_INT >= 29 && folder != null && folder.path.isNotBlank()
         val selection = if (!scoped) null else if (display.mode == MediaViewMode.ALL_FOLDERS)
             "volume_name = ? AND relative_path LIKE ? ESCAPE '!'" else "volume_name = ? AND relative_path = ?"
         val arguments = if (!scoped || folder == null) null else arrayOf(folder.volume, if (display.mode == MediaViewMode.ALL_FOLDERS)
             folder.path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%" else folder.path)
-        // Some vendor MediaStore implementations reject optional metadata columns or scoped selections.
-        // Retry with essential columns rather than losing the entire library.
-        val cursor = try {
-            context.contentResolver.query(collection, projection.toTypedArray(), selection, arguments, "_id DESC")
-        } catch (e: IllegalArgumentException) {
-            android.util.Log.w("TNPlayerStorage", "Optional media columns rejected; retrying", e)
-            val essential = projection.filterNot { it in setOf("capture_framerate", "width", "height", "album_id") }
-            context.contentResolver.query(collection, essential.toTypedArray(), null, null, "_id DESC")
-        }
-        checkNotNull(cursor) { "Android's media index is unavailable." }.use { c ->
+
+        fun query(source: android.net.Uri, projection: List<String>, clause: String?, args: Array<String>?): android.database.Cursor? =
+            try { context.contentResolver.query(source, projection.toTypedArray(), clause, args, "_id DESC") }
+            catch (e: SecurityException) { throw e }
+            catch (e: RuntimeException) {
+                android.util.Log.w("TNPlayerStorage", "Media query rejected; trying a compatible projection", e)
+                null
+            }
+        suspend fun read(cursor: android.database.Cursor, fromFiles: Boolean): Int = cursor.use { c ->
+            var rows = 0
             val columns = c.columnNames.withIndex().associate { it.value to it.index }
             fun string(name: String) = (columns[name] ?: -1).takeIf { it >= 0 }?.let { if (c.isNull(it)) "" else c.getString(it) }.orEmpty()
             fun number(name: String) = (columns[name] ?: -1).takeIf { it >= 0 }?.let { if (c.isNull(it)) 0L else c.getLong(it) } ?: 0L
             while (c.moveToNext()) {
                 currentCoroutineContext().ensureActive()
+                val name = string("_display_name").ifBlank { "Untitled" }
+                val mime = string("mime_type")
+                if (fromFiles) {
+                    val type = number("media_type")
+                    val kind = com.tplayer.mediaplayer.playback.PlaybackPolicy.mediaKind(name, mime)
+                    if (type != (if (video) 3L else 2L)) {
+                        if (type != 0L || kind != (if (video) com.tplayer.mediaplayer.playback.PlaybackPolicy.MediaKind.VIDEO else com.tplayer.mediaplayer.playback.PlaybackPolicy.MediaKind.AUDIO)) continue
+                    }
+                }
+                val id = number("_id")
+                if (id <= 0) continue
+                rows++
                 val volume = if (Build.VERSION.SDK_INT >= 29) string("volume_name").ifBlank { "external_primary" } else "external"
                 val path = if (Build.VERSION.SDK_INT >= 29) string("relative_path") else string("_data").substringBeforeLast('/', "").trimStart('/')
                 val key = IndexedFolder(volume, path.trim('/').let { if (it.isEmpty()) "" else "$it/" })
-                // Keep the original aggregate content URI stable for existing favorites,
-                // playlists and history. Volume identity is carried separately in the folder key.
-                val uri = ContentUris.withAppendedId(collection, number("_id")).toString()
+                val uri = ContentUris.withAppendedId(if (fromFiles) files else collection, id).toString()
                 val prior = recent[uri]
                 val duration = number("duration").coerceAtLeast(0)
                 val state = if (prior == null) 0 else if (prior.duration > 0 && prior.position > 0 && prior.position >= prior.duration - minOf(5000, prior.duration / 20)) 2 else 1
                 val rate = string("capture_framerate").toFloatOrNull()?.takeIf { it.isFinite() && it > 0 } ?: 0f
-                collector.add(CatalogEntry(uri, string("_display_name").ifBlank { "Untitled" }, key, string("mime_type"),
-                    number("_size").coerceAtLeast(0), duration, number("date_modified") * 1000L,
+                collector.add(CatalogEntry(uri, name, key, mime, number("_size").coerceAtLeast(0), duration, number("date_modified") * 1000L,
                     number("width").toInt(), number("height").toInt(), rate, prior?.updatedAt ?: 0, state,
                     if (!video && number("album_id") > 0) "content://media/$volume/audio/albumart/${number("album_id")}" else null,
                     resumeAt = prior?.let { com.tplayer.mediaplayer.playback.PlaybackPolicy.resumePosition(it.position, it.duration) } ?: 0))
             }
+            rows
         }
-        collector.finish()
+
+        // Prefer native audio/video URIs. Retry without provider-specific sort/metadata/selection before falling back to Files.
+        var cursor = query(collection, rich, selection, arguments)
+        if (cursor == null && scoped) cursor = query(collection, rich, null, null)
+        if (cursor == null) cursor = query(collection, typed, null, null)
+        if (cursor == null) cursor = query(collection, basic, null, null)
+        if (cursor == null) cursor = query(collection, common, null, null)
+        val available = cursor != null
+        val count = cursor?.let { read(it, false) } ?: 0
+        if (count > 0) return
+        // An empty scoped query may be a vendor path normalization issue.
+        if (scoped && available) {
+            val unscoped = query(collection, typed, null, null)
+            if (unscoped != null && read(unscoped, false) > 0) return
+        }
+        // Some vendors don't expose every indexed recording through the typed media table.
+        // Files respects the same Android permissions and includes accessible MIME/extension metadata.
+        val fallback = try {
+            query(files, basic + "media_type", null, null) ?: query(files, common + "media_type", null, null)
+        } catch (e: SecurityException) { if (available) null else throw e }
+        if (fallback != null) read(fallback, true)
+        else check(available) { "Android's media index is unavailable. Choose a storage folder instead." }
     }
 }

@@ -60,6 +60,9 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var title: TextView
     private lateinit var shortcuts: HorizontalScrollView
     private lateinit var bottom: LinearLayout
+    private lateinit var previousFile: com.google.android.material.button.MaterialButton
+    private lateinit var nextFile: com.google.android.material.button.MaterialButton
+    private lateinit var queuePosition: TextView
     private lateinit var unlock: android.view.View
     private var chromeVisibility = android.view.View.VISIBLE
     private var fullscreen = false
@@ -94,7 +97,7 @@ class PlayerActivity : AppCompatActivity() {
             val heading = player.mediaMetadata.title?.toString() ?: "TN-Player"
             if (title.text.toString() != heading) title.text = heading
             if (resumeRequested && player.mediaItemCount > 0) { resumeRequested = false; startPlayback(player) }
-            renderCaptions(); updateSpeed(); updateAwake()
+            renderCaptions(); updateSpeed(); updateAwake(); updateQueueControls()
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_AVAILABLE_COMMANDS_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED,
                     Player.EVENT_TRACKS_CHANGED)) updatePip()
@@ -220,7 +223,7 @@ class PlayerActivity : AppCompatActivity() {
                 player.addListener(listener); consumeIntent()
                 ui.pendingSubtitle?.let { attachSubtitle(it) }
                 title.text = player.mediaMetadata.title?.toString() ?: "TN-Player"; applyDisplay(); updateAwake(); updatePip()
-                restoreCaptions(player); updateChrome()
+                restoreCaptions(player); updateChrome(); updateQueueControls()
             } catch (e: Exception) { info("Player unavailable", e.cause?.message ?: e.message ?: "Cannot connect to playback service.") }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -230,7 +233,7 @@ class PlayerActivity : AppCompatActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!settings.backgroundPlayback && !isChangingConfigurations && !inPip()) controller?.pause()
         video.player = null
-        controller?.removeListener(listener); controller = null
+        controller?.removeListener(listener); controller = null; updateQueueControls()
         future?.let { MediaController.releaseFuture(it) }; future = null
         super.onStop()
     }
@@ -333,6 +336,7 @@ class PlayerActivity : AppCompatActivity() {
             val sameItem = player.currentMediaItem?.mediaId == selected.mediaId
             val startPosition = if (sameItem && player.playbackState != Player.STATE_ENDED) player.currentPosition else C.TIME_UNSET
             resumeRequested = false
+            player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false
             player.setMediaItems(items, startIndex, startPosition); player.prepare(); player.play()
             return
         }
@@ -345,7 +349,7 @@ class PlayerActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) { try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { } }
                 makeItem(uri, withContext(Dispatchers.IO) { displayName(uri) }, source.type?.takeUnless { it.contains('*') })
             }
-            if (items.isNotEmpty()) { resumeRequested = false; player.setMediaItems(items); player.prepare(); player.play() }
+            if (items.isNotEmpty()) { resumeRequested = false; player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false; player.setMediaItems(items); player.prepare(); player.play() }
             return
         }
         @Suppress("DEPRECATION")
@@ -358,7 +362,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         val item = makeItem(uri, source.getStringExtra("title") ?: withContext(Dispatchers.IO) { displayName(uri) }, source.getStringExtra("mime")?.ifBlank { source.type } ?: source.type) ?: return
         resumeRequested = false
+        if (source.getBooleanExtra("orderedPlayback", false)) { player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false }
         if (player.currentMediaItem?.mediaId == item.mediaId && player.mediaMetadata.extras?.getString("mime").orEmpty() == item.mediaMetadata.extras?.getString("mime").orEmpty()) { startPlayback(player); return }
+        player.repeatMode = Player.REPEAT_MODE_OFF; player.shuffleModeEnabled = false
         player.setMediaItem(item); player.prepare(); player.play()
     }
     private fun makeItem(uri: Uri, name: String, mime: String? = null): MediaItem? {
@@ -401,18 +407,58 @@ class PlayerActivity : AppCompatActivity() {
         shortcuts = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         top.addView(shortcuts); renderShortcuts()
         frame.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        bottom = LinearLayout(this).apply { gravity = Gravity.CENTER; setBackgroundColor(0xD9000000.toInt()) }
-        listOf<Pair<String, () -> Unit>>("Rotate" to { orientationMenu() }, "Lock" to { setLocked(true) }, "Mute" to { controller?.let { it.volume = if (it.volume > 0) 0f else 1f } }, "Full screen" to { toggleFullscreen() }).forEach { (label, action) ->
-            bottom.addView(chromeButton(label, action).apply { layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f) })
+        bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0xD9000000.toInt()) }
+        val transport = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
+        previousFile = chromeButton("Previous") { navigateFile(false) }.apply {
+            tag = "queue-prev"; contentDescription = "Previous file"; setIconResource(android.R.drawable.ic_media_previous)
+            iconTint = android.content.res.ColorStateList.valueOf(-1); iconSize = dp(19)
         }
-        frame.addView(bottom, FrameLayout.LayoutParams(-1, dp(48), Gravity.BOTTOM))
+        nextFile = chromeButton("Next") { navigateFile(true) }.apply {
+            tag = "queue-next"; contentDescription = "Next file"; setIconResource(android.R.drawable.ic_media_next)
+            iconTint = android.content.res.ColorStateList.valueOf(-1); iconSize = dp(19)
+        }
+        queuePosition = TextView(this).apply {
+            tag = "queue-position"; text = "Connecting…"; gravity = Gravity.CENTER; textSize = 12f; setTextColor(-1)
+            isClickable = true; isFocusable = true; contentDescription = "Open playing queue"; setOnClickListener { queueMenu() }
+        }
+        transport.addView(previousFile, LinearLayout.LayoutParams(dp(102), dp(48)))
+        transport.addView(queuePosition, LinearLayout.LayoutParams(0, dp(48), 1f))
+        transport.addView(nextFile, LinearLayout.LayoutParams(dp(88), dp(48)))
+        bottom.addView(transport, LinearLayout.LayoutParams(-1, dp(48)))
+        val tools = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        listOf<Pair<String, () -> Unit>>("Rotate" to { orientationMenu() }, "Lock" to { setLocked(true) }, "Mute" to { controller?.let { it.volume = if (it.volume > 0) 0f else 1f } }, "Full screen" to { toggleFullscreen() }).forEach { (label, action) ->
+            tools.addView(chromeButton(label, action).apply { layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f) })
+        }
+        bottom.addView(tools, LinearLayout.LayoutParams(-1, dp(48)))
+        frame.addView(bottom, FrameLayout.LayoutParams(-1, dp(96), Gravity.BOTTOM))
+        updateQueueControls()
         unlock = chromeButton("Hold Unlock") { Toast.makeText(this, "Hold Unlock to restore controls", Toast.LENGTH_SHORT).show() }.apply {
             visibility = View.GONE; contentDescription = "Hold to unlock player controls"; tag = "hold-unlock"
             setOnLongClickListener { setLocked(false); true }
         }
         frame.addView(unlock, FrameLayout.LayoutParams(dp(110), dp(56), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(32); marginEnd = dp(24) })
-        video.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(52))
+        video.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(0, 0, 0, dp(100))
         applyDisplay()
+    }
+    private fun updateQueueControls() {
+        if (!::previousFile.isInitialized) return
+        val p = controller
+        val count = p?.mediaItemCount ?: 0
+        val position = if (count > 0) (p?.currentMediaItemIndex ?: 0) + 1 else 0
+        previousFile.isEnabled = p?.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) == true && p.hasPreviousMediaItem()
+        nextFile.isEnabled = p?.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) == true && p.hasNextMediaItem()
+        queuePosition.text = when {
+            p == null -> "Connecting…"
+            count == 0 -> "No media queued"
+            count == 1 -> "1 file · Queue"
+            else -> "$position / $count · Queue"
+        }
+    }
+    private fun navigateFile(forward: Boolean) {
+        val p = controller ?: return
+        if (forward && p.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && p.hasNextMediaItem()) p.seekToNextMediaItem()
+        else if (!forward && p.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
+        video.showController()
     }
     private fun renderShortcuts() {
         if (!::shortcuts.isInitialized) return
@@ -428,7 +474,7 @@ class PlayerActivity : AppCompatActivity() {
         top.visibility = if (hide) View.GONE else chromeVisibility
         bottom.visibility = if (hide) View.GONE else chromeVisibility
         unlock.visibility = if (locked && !inPip()) View.VISIBLE else View.GONE
-        video.useController = !hide
+        if (video.useController == hide) video.useController = !hide
     }
     private fun setLocked(value: Boolean) {
         if (!value && pinRequested) {
@@ -466,7 +512,6 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
     private fun menu() {
-        val player = controller ?: return
         playerTools(listOf(
             PlayerTool("Audio Track", R.drawable.hub_music) { trackDialog(C.TRACK_TYPE_AUDIO) },
             PlayerTool("Subtitle", R.drawable.player_subtitle) { subtitleMenu() },
@@ -570,9 +615,10 @@ class PlayerActivity : AppCompatActivity() {
             }.show()
     }
     private fun queueMenu() {
-        val player = controller ?: return
+        val player = controller ?: run { info("Playing Queue", "Connecting to the player. Try again in a moment."); return }
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         if (items.isEmpty()) { info("Playing Queue", "No media is queued."); return }
+        if (items.size == 1) { info("Playing Queue", "Only one file is queued. Open a folder or select multiple files in your library to continue through a list."); return }
         MaterialAlertDialogBuilder(this).setTitle("Playing Queue · ${items.size}")
             .setSingleChoiceItems(items.map { it.mediaMetadata.title?.toString() ?: "Media" }.toTypedArray(), player.currentMediaItemIndex) { dialog, index ->
                 if (index != player.currentMediaItemIndex) launchUi {
@@ -586,8 +632,8 @@ class PlayerActivity : AppCompatActivity() {
             }.setNegativeButton("Close", null).show()
     }
     private fun displayMenu() {
-        MaterialAlertDialogBuilder(this).setTitle("Display Settings").setItems(arrayOf("Screen rotation", "Aspect ratio", "Night display", "Mirror mode", "Vertical flip", "Reset zoom", "Clock overlay", "Battery overlay", "Remaining time overlay", "Control visibility timeout", "Screen brightness", "Gesture controls", "Playback order")) { _, index ->
-            when (index) { 0 -> orientationMenu(); 1 -> control(1); 2 -> shortcut(PlayerShortcut.NIGHT); 3 -> shortcut(PlayerShortcut.MIRROR); 4 -> shortcut(PlayerShortcut.FLIP); 5 -> control(16); 6 -> { settings.showPlayerClock = !settings.showPlayerClock; statusSecond = -1; renderStatus() }; 7 -> { settings.showPlayerBattery = !settings.showPlayerBattery; statusSecond = -1; renderStatus() }; 8 -> { settings.showRemainingTime = !settings.showRemainingTime; statusSecond = -1; renderStatus() }; 9 -> controlTimeoutMenu(); 10 -> brightnessMenu(); 11 -> gestureMenu(); 12 -> control(9) }
+        MaterialAlertDialogBuilder(this).setTitle("Display Settings").setItems(arrayOf("Screen rotation", "Aspect ratio", "Night display", "Mirror mode", "Vertical flip", "Reset zoom", "Clock overlay", "Battery overlay", "Remaining time overlay", "Control visibility timeout", "Screen brightness", "Gesture controls", "Playback order", if (settings.skipUnreadable) "Skip unreadable local files: On" else "Skip unreadable local files: Off")) { _, index ->
+            when (index) { 0 -> orientationMenu(); 1 -> control(1); 2 -> shortcut(PlayerShortcut.NIGHT); 3 -> shortcut(PlayerShortcut.MIRROR); 4 -> shortcut(PlayerShortcut.FLIP); 5 -> control(16); 6 -> { settings.showPlayerClock = !settings.showPlayerClock; statusSecond = -1; renderStatus() }; 7 -> { settings.showPlayerBattery = !settings.showPlayerBattery; statusSecond = -1; renderStatus() }; 8 -> { settings.showRemainingTime = !settings.showRemainingTime; statusSecond = -1; renderStatus() }; 9 -> controlTimeoutMenu(); 10 -> brightnessMenu(); 11 -> gestureMenu(); 12 -> control(9); 13 -> { settings.skipUnreadable = !settings.skipUnreadable; Toast.makeText(this, "Skip unreadable files ${if (settings.skipUnreadable) "on" else "off"}", Toast.LENGTH_SHORT).show() } }
         }.show()
     }
     private fun controlTimeoutMenu() {
@@ -880,7 +926,7 @@ class PlayerActivity : AppCompatActivity() {
             lastCaptionHtml = plain; lastCaptionStyle = style
         }
         externalCaption.visibility = if (externalCaption.text.isEmpty()) View.GONE else View.VISIBLE
-        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) dp(52) else 0
+        val margin = (video.height * currentSubtitlePreferences().position / 100) + if (::bottom.isInitialized && bottom.visibility == View.VISIBLE) dp(100) else 0
         val layout = externalCaption.layoutParams as FrameLayout.LayoutParams
         if (layout.bottomMargin != margin) { layout.bottomMargin = margin; externalCaption.layoutParams = layout }
     }

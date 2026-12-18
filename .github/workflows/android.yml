@@ -24,7 +24,7 @@ jobs:
       - name: Check source and build-script syntax without producing APKs
         run: |
           git diff --check HEAD^
-          bash -n scripts/build-native-codecs.sh scripts/install-native-codecs.sh scripts/generate-codec-fixtures.sh scripts/release-codec-check.sh scripts/benchmark.sh scripts/capture-player-gestures.sh
+          bash -n scripts/build-native-codecs.sh scripts/install-native-codecs.sh scripts/generate-codec-fixtures.sh scripts/release-codec-check.sh scripts/benchmark.sh scripts/capture-player-gestures.sh scripts/publish-verified-apk.sh
           python3 -m py_compile scripts/package-native-sources.py scripts/package-pages.py scripts/verify-pages.py scripts/codec-size-report.py scripts/generate-benchmark-fixtures.py scripts/benchmark_report.py scripts/test_benchmark_report.py scripts/check-site.py
           python3 scripts/check-site.py
           python3 -m unittest discover -s scripts -p test_benchmark_report.py -v
@@ -42,7 +42,7 @@ jobs:
           tasks=(:app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug)
           bash ./gradlew "${tasks[@]}" -x :software-codecs:verifyNativeCodecs --dry-run > /tmp/tn-source-tasks.txt
           if grep -Eq '^:app:(package|assemble|install)(Debug|Release)(AndroidTest)?( |$)' /tmp/tn-source-tasks.txt; then
-            echo 'Unexpected APK-producing task in source checks; refusing during build deferral.' >&2
+            echo 'Unexpected APK-producing task in source checks; refusing during source-only validation.' >&2
             exit 1
           fi
           bash ./gradlew "${tasks[@]}" -x :software-codecs:verifyNativeCodecs --stacktrace
@@ -122,7 +122,7 @@ jobs:
           bash ./gradlew :app:dependencies --configuration releaseRuntimeClasspath > app/build/reports/release-dependencies.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: TN-Player-1.0.0-debug-APK
+          name: TN-Player-debug-APK
           path: app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -173,3 +173,26 @@ jobs:
             app/build/reports/androidTests/
             app/build/reports/reference-ui/
             app/build/outputs/androidTest-results/
+  publish:
+    # Never publish from a fork/PR or before both Android device suites have succeeded.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.build_apk))
+    needs: [source-review, native-codecs, build, emulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TN-Player-debug-APK
+          path: app/build/outputs/apk/debug
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-codecs
+          path: .native/dist
+      - name: Publish the exact validated build and verify the public download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-verified-apk.sh

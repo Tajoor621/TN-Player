@@ -4,7 +4,7 @@ Local-first Android media player for video, music, and direct streams.
 
 **Also known as Noor E Sahar.** Package `com.tplayer.mediaplayer` · version 1.0.0 · Android 5.0+ (minSdk 21, target/compileSdk 34).
 
-[Project site](https://tajoor621.github.io/TN-Player/) · [Testing APK](https://tajoor621.github.io/TN-Player/downloads/TN-Player-1.0.0-debug.apk) · [Source](https://github.com/Tajoor621/TN-Player) · [Feature status](FEATURE_STATUS.md)
+[Project site](https://tajoor621.github.io/TN-Player/) · [Testing APK](https://tajoor621.github.io/TN-Player/#download) · [Source](https://github.com/Tajoor621/TN-Player) · [Feature status](FEATURE_STATUS.md)
 
 <img src="branding/TN-Player-logo.png" width="112" alt="TN-Player gold headphones and cyan play icon">
 
@@ -12,9 +12,9 @@ TN-Player plays media you already have. It reads the device library and folders 
 
 This repository is a hardened playback and local-library core. It does not yet implement the entire master specification. See [FEATURE_STATUS.md](FEATURE_STATUS.md) for exact boundaries. The tagline on the project site describes the goal; it is not a guarantee that every codec or DRM service can be played.
 
-> **Development phase — 2 November 2026:** Decoder workflow is integrated as source. The owner has deferred the final APK build until three additional feature prompts are integrated. Performance and gesture prompts **2 of 3** are integrated; one feature prompt remains. Normal pushes run source, script, Kotlin, JVM test, and lint checks with an APK-task guard. APK, device, and publication jobs stay on explicit manual input. See [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md), [FORMATS.md](docs/FORMATS.md), and [BENCHMARKS.md](docs/BENCHMARKS.md). The file on the project site remains the previously published build.
+> **Testing build 1.1.0:** Main-branch changes run source checks, build APK artifacts, run Android 9/14 device suites, and publish the versioned APK and checksums only after all required jobs succeed. The website serves the last verified build until then. See [GitHub Actions](https://github.com/Tajoor621/TN-Player/actions).
 
-The original logo is in `branding/`. Rebuilding and publishing an APK is manually gated and currently deferred. See [CONTENTS.md](CONTENTS.md), [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md), and [VALIDATION.md](VALIDATION.md).
+The original logo is in `branding/`. Publishing is gated on successful Android validation. See [CONTENTS.md](CONTENTS.md), [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md), and [VALIDATION.md](VALIDATION.md).
 
 ## Build and run
 
@@ -35,7 +35,7 @@ Windows: use `gradlew.bat`. The real Gradle 8.7 wrapper JAR and scripts are incl
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 `assembleRelease` produces an unsigned, R8-optimized release APK; configure your own signing key before distribution. Never commit keystores or signing passwords.
 
-The GitHub Actions workflow builds debug/release, runs unit tests/lint, and includes Android 9 and Android 14 emulator navigation, playback, Keystore, PiP and process-recovery checks. APK/device jobs run only on a manual dispatch with `build_apk=true`; normal pushes perform the guarded source-only checks. Check the Actions tab for current results; historical validation is kept separately.
+The GitHub Actions workflow builds debug/release, runs unit tests/lint, and includes Android 9 and Android 14 emulator navigation, playback, Keystore, PiP and process-recovery checks. APK/device jobs run on main pushes or a manual dispatch with `build_apk=true`; other branches perform the guarded source-only checks. Check the Actions tab for current results; historical validation is kept separately.
 
 ## Project site
 
@@ -45,7 +45,7 @@ GitHub Pages serves this repository from `main` at the root: [tajoor621.github.i
 - **Web player** ([player.html](player.html)) plays video and audio chosen on the device. A queue, playback speed, repeat, sleep timer, picture-in-picture, and WebVTT or plain SRT captions stay in the browser tab. Nothing is uploaded. Browser codecs are narrower than the Android app. There is no stream catalog.
 - **Installable shell.** The manifest and service worker cache the site shell after an online visit. They do not cache your media or the APK. See [PWA.md](docs/PWA.md).
 
-The manually gated Pages workflow requires a successful full Android run on the exact current source, then publishes a matching debug APK, decoder source archive, notices, and checksum. It is paused during the three-prompt integration phase. Publishing supports this repository's configured **main / root** Pages source. The workflow commits the rebuilt APK, checksum, and build manifest to that source, requests a Pages build, and verifies the public APK against its SHA-256 before reporting success. Workflow results are available in the Actions tab.
+The Pages publication job requires a successful full Android run on the exact current source, then publishes the same debug APK artifact, decoder source archive, notices, and checksum. Publishing supports this repository's configured **main / root** Pages source. The workflow commits the rebuilt APK, checksum, and build manifest to that source, requests a Pages build, and verifies the public APK against its SHA-256 before reporting success. Workflow results are available in the Actions tab.
 
 Debug APKs may use different signing keys between runs. Android may reject an in-place update. Keep anything you need before uninstalling an older test build. Do not commit private development or release keys.
 
@@ -119,7 +119,7 @@ Settings use app-private SharedPreferences. Media bytes remain in place. Network
 
 There is no Firebase, telemetry, advertising ID collection, background phone monitoring or account requirement. Android backup is disabled. A chosen network stream contacts its server; RTSP itself is generally unencrypted. Embedded username/password credentials are rejected. Network URLs can still contain access tokens, so their stored payloads are encrypted and their query strings are hidden in properties. This does not stop the chosen server from receiving its URL or protect an unlocked device from every threat.
 
-Codec/container support depends on Media3, platform decoders, device capabilities and source. Software AC3/EAC3/DTS/TrueHD (FFmpeg), AV1 (libgav1) and VP9 (libvpx) fallbacks are integrated in source; the published APK still predates them. DRM services, arbitrary additional codecs/profiles, cast and an encrypted vault are not implemented. External subtitle formats, timed-import navigation/delay, native styling limits, platform decoder preferences and Android screen pinning are documented in [MX_PLAYER_COMPARISON.md](MX_PLAYER_COMPARISON.md). Full MX Player parity is not claimed. Hardware performance targets are goals until measured on representative phones; see [TEST_PLAN.md](TEST_PLAN.md).
+Codec/container support depends on Media3, platform decoders, device capabilities and source. Software AC3/EAC3/DTS/TrueHD (FFmpeg), AV1 (libgav1) and VP9 (libvpx) fallbacks are integrated in source; the published build manifest identifies the exact revision; older builds may not include them. DRM services, arbitrary additional codecs/profiles, cast and an encrypted vault are not implemented. External subtitle formats, timed-import navigation/delay, native styling limits, platform decoder preferences and Android screen pinning are documented in [MX_PLAYER_COMPARISON.md](MX_PLAYER_COMPARISON.md). Full MX Player parity is not claimed. Hardware performance targets are goals until measured on representative phones; see [TEST_PLAN.md](TEST_PLAN.md).
 
 Pinned libraries preserve the requested API 21 / compile 34 compatibility baseline. Before a production release, review maintained dependency versions, security fixes, current distribution requirements and the supported Android range together.
 
@@ -134,7 +134,7 @@ Pinned libraries preserve the requested API 21 / compile 34 compatibility baseli
 - [docs/GESTURES.md](docs/GESTURES.md): player gestures and their limits.
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): performance measurements and what is still pending.
 - [docs/PWA.md](docs/PWA.md): installable project site and browser player.
-- [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md): why APK publication is deferred.
+- [DEVELOPMENT_PHASE.md](DEVELOPMENT_PHASE.md): historical APK publication deferral.
 - [CHANGELOG.md](CHANGELOG.md): source revisions for this version.
 
 ## Reliability improvements
